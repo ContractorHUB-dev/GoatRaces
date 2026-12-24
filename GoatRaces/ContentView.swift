@@ -1,21 +1,38 @@
-//
-//  ContentView.swift
-//  GoatRaces
-//
-//  Created by Matt Parks on 4/19/26.
-//
-
 import SwiftUI
 
 struct ContentView: View {
+    @State private var coordinator = AppCoordinator()
+
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+        Group {
+            switch coordinator.phase {
+            case .ready:
+                ReadyView(onStart: coordinator.startRace)
+            case .racing(let result):
+                switch coordinator.raceStyle {
+                case .scene3D:
+                    RaceView(result: result) {
+                        coordinator.raceFinishedAnimating(result: result)
+                    }
+                case .flat:
+                    FlatRaceView(result: result) {
+                        coordinator.raceFinishedAnimating(result: result)
+                    }
+                }
+            case .winner(let result):
+                WinnerView(result: result, onDismiss: coordinator.returnToReady)
+            }
         }
-        .padding()
+        .transition(.opacity)
+        .task {
+            RaceAssets.preload()
+            #if DEBUG
+            // `-autoStartRace` skips the Ready screen so the race can be checked from the command line.
+            if ProcessInfo.processInfo.arguments.contains("-autoStartRace"), coordinator.phase == .ready {
+                coordinator.startRace()
+            }
+            #endif
+        }
     }
 }
 

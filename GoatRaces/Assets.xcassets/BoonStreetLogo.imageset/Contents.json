@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "BoonStreetLogo.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
