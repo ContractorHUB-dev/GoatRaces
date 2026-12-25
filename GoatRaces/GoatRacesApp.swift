@@ -12,6 +12,8 @@ struct GoatRacesApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                // The start screen sits untouched between races: keep the Apple TV's screen saver off it.
+                .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         }
     }
 }
