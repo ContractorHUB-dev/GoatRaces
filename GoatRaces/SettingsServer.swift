@@ -498,6 +498,11 @@ final class SettingsAPI {
         let schedules: [Number]
         let spots: [SpotView]
         let lengths: [Number]
+        let callers: [Choice]
+        let energies: [Choice]
+        let volumes: [Number]
+        /// Whether the voice service's key has been typed into the TV. The key itself never leaves it.
+        let callerKeySet: Bool
         let venueLimits: VenueLimits
         let hasUploadedLogo: Bool
 
@@ -530,6 +535,10 @@ final class SettingsAPI {
                                     summary: Scenery.summary(of: spot, in: settings))
                 },
                 lengths: HouseRules.lengthChoices.map { Number(id: $0, name: HouseRules.lengthLabel($0)) },
+                callers: RaceCallSettings.Voice.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
+                energies: RaceCallSettings.Energy.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
+                volumes: RaceCallSettings.volumes.map { Number(id: $0, name: "\($0)%") },
+                callerKeySet: VoiceKey.isSet,
                 venueLimits: VenueLimits(name: Venue.maxNameLength, tagline: Venue.maxTaglineLength, event: Venue.maxEventLength,
                                          signTitle: Venue.maxSignTitle, signSubtitle: Venue.maxSignSubtitle,
                                          logoBytes: VenueLogo.maxUploadBytes, link: Venue.maxLinkLength),

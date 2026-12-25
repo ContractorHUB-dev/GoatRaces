@@ -48,6 +48,9 @@ struct ContentView: View {
             // Races on a schedule start themselves, but never while someone is in the Back Office.
             if !showSettings { coordinator.tick(now: now) }
         }
+        .onChange(of: coordinator.phase) { _, phase in
+            if phase == .ready { RaceAudio.shared.stop() }   // the crowd does not follow you back to the start screen
+        }
         .onChange(of: coordinator.settings.webEnabled) { _, _ in
             SettingsServer.shared.sync()
         }

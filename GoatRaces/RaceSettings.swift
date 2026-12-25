@@ -66,6 +66,8 @@ struct RaceSettings: Codable, Equatable {
     var venue = Venue()
     /// How this place runs the game.
     var rules = HouseRules()
+    /// How the race sounds: the crowd and bell, and who calls it.
+    var call = RaceCallSettings()
 
     init() {}
 
@@ -106,6 +108,7 @@ struct RaceSettings: Codable, Equatable {
         onePickPerAddress = try c.decodeIfPresent(Bool.self, forKey: .onePickPerAddress) ?? true
         venue = try c.decodeIfPresent(Venue.self, forKey: .venue) ?? Venue()
         rules = try c.decodeIfPresent(HouseRules.self, forKey: .rules) ?? HouseRules()
+        call = try c.decodeIfPresent(RaceCallSettings.self, forKey: .call) ?? RaceCallSettings()
     }
 
     /// The cast, then the randoms.
@@ -194,6 +197,7 @@ struct RaceSettings: Codable, Equatable {
         clean.onePickPerAddress = onePickPerAddress
         clean.venue = venue.sanitized()
         clean.rules = rules.sanitized()
+        clean.call = call.sanitized()
         return clean
     }
 

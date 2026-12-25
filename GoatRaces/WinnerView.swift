@@ -29,6 +29,13 @@ struct WinnerView: View {
                 winnerCard
 
                 Text(RaceCommentary.winLine(for: goat, seed: result.seed))
+                    .task {
+                        // The caller reads the winner's line out once the finish call is done.
+                        let show = SettingsStore.shared.settings
+                        if show.call.hasCaller, show.heckling {
+                            RaceAudio.shared.afterwards(RaceCommentary.winLine(for: goat, seed: result.seed))
+                        }
+                    }
                     .font(.system(size: 40, weight: .heavy, design: .rounded))
                     .italic()
                     .foregroundStyle(Theme.accentSoft)

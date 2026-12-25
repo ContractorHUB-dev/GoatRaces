@@ -127,6 +127,9 @@ GoatRaces/GoatRaces/
   SettingsWebPage.swift — the staff page (/office): settings and coupons to redeem
   PlayerWebPage.swift  — the guests' page (/): pick a goat, collect the coupon
   PickRoom.swift       — who picked which number this race, and the coupons won (`Coupon`)
+  RaceCall.swift       — the caller's script for one race, written from the timeline before the off
+  RaceAudio.swift      — plays the sounds and says the call
+  VoiceService.swift   — ElevenLabs client, the key in the keychain, the cache of spoken lines
   GuestList.swift      — guests who signed up on their phone (`Contact`): what they gave, what they
                          agreed to and when; cleaning what is typed; the spreadsheet for staff
   Venue.swift          — whose place this is (`Venue`: name, look, tone, signs, buildings), how it
@@ -276,6 +279,65 @@ it entirely. Reaching phones off the Wi-Fi would need a small hosted relay.
 Debug: `-autoStartAfter <seconds>` holds the Ready screen that long and then starts the race;
 `-raceWinner <number>` decides which number wins (debug builds only, for demos and recordings;
 the race is marked `demo: -raceWinner` in the history file).
+
+## Race call and sound
+
+`RaceCall.swift` writes the call, `RaceAudio.swift` plays it, `VoiceService.swift` talks to the
+voice service and keeps its key.
+
+The race is decided before it is shown, so `RaceCallScript.plan` writes the whole call up front
+from `RaceTimeline`: the off, the break, each change of leader that sticks, anyone gaining or
+losing three places, the half, the stretch, a last line about the winner, and the finish by name
+and number. Between those the caller never stops: every gap is filled with the running order
+(the leader and by how far, second, third, the pack, the back), and with heckling on every third
+of those lines is one of the cast's roasts. About 85% of a race is talk; the rest is the breath
+between lines. Lines never overlap and the finish is always called on the line. Every line is
+also the caption on screen.
+
+At run time `RaceAudio.tick` keeps it tight whatever the voice's real speed: running-order and
+roast lines start up to two seconds early if the caller is free, and are skipped if they would
+run into a line about something happening (a new leader, the stretch, the finish). A two-minute
+race is about 40 lines and 1,600 characters; lines with one name in them recur from race to race
+and are only voiced once.
+
+House setting `call` (`RaceCallSettings`): who calls (`off`, `builtIn` = the Apple TV's speech,
+`service` = ElevenLabs), the sounds on or off, volume, and which of the account's voices.
+
+- **Sounds** are WAV files in `GoatRaces/Sounds`. The bugle call is a real recording of "First
+  Call"; the bell, hooves, crowd and roar are synthesised placeholders. Sources and how to
+  replace them: `Tools/audio/SOURCES.md`, `Tools/audio/make_sounds.py`. The countdown waits so the
+  bugle call ends as the race starts.
+- **ElevenLabs**: lines are requested when the race screen opens, the first words and the finish
+  first, two at a time (`POST /v1/text-to-speech/{voice}`, model `eleven_v4_turbo`, falling back to
+  `eleven_flash_v2_5`). A line that is not back in time is shown but not spoken. Each line is kept
+  in the caches folder under a hash of voice and text, so it is paid for once; names and roast
+  lines repeat from race to race, so most of a call is already on the TV after a few nights. The
+  two-goat lines (half, stretch, a close finish) are the ones that are usually new.
+- **Energy** (`call.energy`: lively, hyped, flat out; hyped is the default) is how fast and how
+  worked up the call is. ElevenLabs is asked for its top speed (1.2) and an `[excited]` delivery
+  (`[shouting]` for the off, stretch and finish at flat out; only the v4 models are sent these
+  directions), with low stability and high style. The TV then plays each recording up to 1.2 times
+  faster again at the same pitch, and the script is planned for the quicker pace, so more lines
+  fit and the pauses are shorter. A recording is kept per voice, energy and line, so changing the
+  energy voices the lines afresh.
+- **The voice matters most.** ElevenLabs' standard voices are mostly narrators and sound slow
+  calling a race whatever the settings. Back Office > Race caller and sound > Find an announcer
+  voice searches its public voice library (`GET /v1/shared-voices`, "sports announcer" to begin
+  with), plays a voice's own sample, and adds the chosen one to the account
+  (`POST /v1/voices/add/{owner}/{voice}`). `ElevenLabs.callerScore` puts announcers first and
+  calm narrators last, there and in the account's own list.
+- **The key** is typed on the TV (Back Office > The show > Race caller and sound) and kept in the
+  keychain. It is not in `RaceSettings`, the profile file or anything the web server sends; the
+  staff page only learns whether one is set.
+- With no key the race still has its captions and sounds. Goat names and the cast's lines are
+  sent to ElevenLabs to be spoken.
+
+Checked against the live service from the simulator: lines are voiced, the hyped delivery is
+accepted by `eleven_v4_turbo`, and the library search returns announcer voices. Adding a library
+voice to the account has not been tried.
+Debug: `-printCall` prints a race's script to the console; `-settingsCaller` opens the page,
+`-callSample` says the sample line there and prints how it went, `-settingsVoices` opens the
+voice search (`-settingsVoicesDemo` with made-up voices).
 
 ## App icon and TestFlight
 

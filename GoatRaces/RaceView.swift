@@ -224,6 +224,26 @@ struct RaceView: View {
         try? await Task.sleep(nanoseconds: 80_000_000)
         let scene = RaceSceneController(result: result, goats: goats)
         controller = scene
+        // The whole race is known, so the call is written now and its lines fetched while the goats walk up.
+        let show = SettingsStore.shared.settings
+        let audio = RaceAudio.shared
+        let call = show.call.hasCaller
+            ? RaceCallScript.plan(timeline: scene.timeline, goats: goats, winner: result.winnerIndex, heckling: show.heckling, seed: result.seed,
+                                  pace: show.call.energy.pace)
+            : []
+        let winnersLine = show.call.hasCaller && show.heckling ? RaceCommentary.winLine(for: goats[result.winnerIndex], seed: result.seed) : ""
+        audio.prepare(call: call, afterwards: winnersLine.isEmpty ? [] : [winnersLine], settings: show.call)
+        #if DEBUG
+        // `-printCall` writes the caller's script to the console, to read a race's call without listening to it.
+        if ProcessInfo.processInfo.arguments.contains("-printCall") {
+            for line in call {
+                print(String(format: "CALL %5.1fs %-9@ #%d  %@", line.time, line.kind.rawValue as NSString, goats[line.goat].number, line.text as NSString))
+            }
+            let talking = call.dropLast().reduce(0) { $0 + $1.seconds }
+            print(String(format: "CALL race lasts %.1fs, %d lines, talking for %.0f%% of it, %d characters; winner's line: %@", scene.timeline.duration,
+                         call.count, 100 * talking / max(scene.timeline.duration, 1), call.reduce(0) { $0 + $1.text.count }, winnersLine as NSString))
+        }
+        #endif
         // Hold the cover until SceneKit has a frame on screen, so the countdown never runs over black.
         var waited = 0
         while !scene.hasRenderedFirstFrame, waited < 120 {
@@ -232,7 +252,10 @@ struct RaceView: View {
             waited += 1
         }
         withAnimation(.easeOut(duration: 0.5)) { sceneReady = true }
-        try? await Task.sleep(nanoseconds: 900_000_000)
+        // The bugle plays the call to the post, and the countdown is timed to end as it does.
+        let bugle = audio.fanfare()
+        let counting = 0.9 + 3 * 0.85
+        try? await Task.sleep(nanoseconds: UInt64((0.9 + max(0, bugle + 0.15 - counting)) * 1_000_000_000))
         if Task.isCancelled { return }
 
         for count in stride(from: 3, through: 1, by: -1) {
@@ -242,6 +265,7 @@ struct RaceView: View {
         }
         withAnimation(.spring(duration: 0.35)) { countdown = 0 }
         scene.beginRace()
+        audio.off()
 
         // Follow the race the scene is running.
         var finished = false
@@ -250,6 +274,7 @@ struct RaceView: View {
         var random = SystemRandomNumberGenerator()
         var spokeAt = -3.0   // first line a few seconds in, then one every seven
         var lines = 0
+        var captionFor = 0.0   // how long the caller's current line stays on screen
         while !finished {
             try? await Task.sleep(nanoseconds: 200_000_000)
             if Task.isCancelled { return }
@@ -266,6 +291,23 @@ struct RaceView: View {
                 progress = now.progress
             }
             clock = Int(now.elapsed)
+
+            if !call.isEmpty {
+                // The caller has a script: the caption is whatever is being said.
+                if finished {
+                    quip = nil
+                    _ = audio.finish()
+                } else if let line = audio.tick(elapsed: now.elapsed, progress: now.progress) {
+                    lines += 1
+                    quip = Quip(id: lines, goat: line.goat, text: line.text)
+                    spokeAt = now.elapsed
+                    captionFor = line.seconds + 0.8
+                } else if now.elapsed - spokeAt > captionFor {
+                    quip = nil
+                }
+                continue
+            }
+            if finished { _ = audio.finish() } else { _ = audio.tick(elapsed: now.elapsed, progress: now.progress) }
 
             if finished || now.progress > 0.95 {
                 quip = nil   // leave the finish to the finish

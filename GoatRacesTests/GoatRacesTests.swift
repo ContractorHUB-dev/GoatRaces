@@ -1849,3 +1849,352 @@ struct GuestSignupTests {
         }
     }
 }
+
+struct RaceCallTests {
+
+    /// A lineup with plain names, so lines can be matched to goats.
+    private func goats(_ random: inout SystemRandomNumberGenerator) -> [Goat] {
+        Goat.lineup(settings: RaceSettings(), using: &random)
+    }
+
+    private func races(_ count: Int = 40, seconds: Int = 0) -> [(result: RaceResult, timeline: RaceTimeline)] {
+        (1...count).map { seed in
+            var rng = SeededRNG(seed: UInt64(seed) &* 104_729)
+            let result = RaceEngine(config: .standard).simulate(rng: &rng)
+            return (result, RaceTimeline(result: result, courseLength: 240, seconds: seconds))
+        }
+    }
+
+    @Test func everyCallOpensWithTheOffAndEndsWithTheWinnerByNameAndNumber() {
+        var random = SystemRandomNumberGenerator()
+        for race in races() {
+            let lineup = goats(&random)
+            let call = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: true, seed: race.result.seed)
+            let winner = lineup[race.result.winnerIndex]
+            #expect(call.first?.kind == .off)
+            #expect(call.first?.time == 0)
+            #expect(call.last?.kind == .finish)
+            #expect(call.last?.time == race.timeline.duration)
+            #expect(call.last?.text.contains(winner.name) == true)
+            #expect(call.last?.text.contains("Number \(winner.number)") == true)
+            #expect(call.filter { $0.kind == .finish }.count == 1)
+            #expect(call.count >= 6, "a race should have more to say than \(call.map(\.text))")
+        }
+    }
+
+    @Test func linesNeverTalkOverEachOtherOrOverTheFinish() {
+        var random = SystemRandomNumberGenerator()
+        for seconds in [0, 30, 180] {
+            for race in races(25, seconds: seconds) {
+                let call = RaceCallScript.plan(timeline: race.timeline, goats: goats(&random), winner: race.result.winnerIndex, heckling: true, seed: race.result.seed)
+                let spoken = call.filter { $0.kind != .finish }
+                for (line, next) in zip(spoken, spoken.dropFirst()) {
+                    #expect(line.time + line.seconds <= next.time + 0.001, "\"\(line.text)\" runs into \"\(next.text)\"")
+                }
+                for line in spoken {
+                    #expect(line.time + line.seconds <= race.timeline.duration, "\"\(line.text)\" is still going at the finish")
+                    #expect(line.time >= 0)
+                }
+            }
+        }
+    }
+
+    @Test func theCallIsAboutTheRaceThatIsRun() {
+        var random = SystemRandomNumberGenerator()
+        for race in races() {
+            let lineup = goats(&random)
+            let call = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: false, seed: race.result.seed)
+            let orders = RaceCallScript.orders(timeline: race.timeline)
+            for line in call where line.kind == .lead {
+                // Whoever is said to take the lead is in front a moment after the line starts.
+                let later = orders[min(Int((line.time + 0.5) / 0.25), orders.count - 1)]
+                let before = orders[max(Int(line.time / 0.25) - 8, 0)]
+                #expect(later[0] == line.goat || before[0] != line.goat, "\(line.text) at \(line.time)")
+                #expect(line.text.contains(lineup[line.goat].name))
+            }
+            // The last word before the finish is about the winner.
+            let late = call.last { $0.kind == .late }
+            #expect(late?.text.contains(lineup[race.result.winnerIndex].name) == true)
+        }
+    }
+
+    @Test func roastLinesAreOnlyReadWithHecklingOn() {
+        var random = SystemRandomNumberGenerator()
+        var roasts = 0
+        for race in races(20) {
+            let lineup = goats(&random)
+            let clean = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: false, seed: race.result.seed)
+            #expect(!clean.contains { $0.kind == .roast })
+            let rough = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: true, seed: race.result.seed)
+            roasts += rough.filter { $0.kind == .roast }.count
+            // No roast is read twice in one race.
+            let read = rough.filter { $0.kind == .roast }.map(\.text)
+            #expect(Set(read).count == read.count)
+        }
+        #expect(roasts >= 20, "about one roast a race at the very least, got \(roasts) in 20")
+    }
+
+    @Test func theSameRaceGetsTheSameCall() {
+        var random = SystemRandomNumberGenerator()
+        let race = races(1)[0]
+        let lineup = goats(&random)
+        let first = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: true, seed: race.result.seed)
+        let again = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: true, seed: race.result.seed)
+        #expect(first == again)
+        #expect(RaceCallScript.plan(timeline: race.timeline, goats: Array(lineup.prefix(3)), winner: 0, heckling: true, seed: 1).isEmpty)
+    }
+
+    @Test func callerSettingsAreCleanedAndOldSettingsGetTheDefaults() throws {
+        var settings = RaceSettings()
+        #expect(settings.call.voice == .service)
+        #expect(settings.call.sounds)
+        settings.call.volume = 73
+        settings.call.voiceID = "abc-123 <script>"
+        settings.call.voiceName = String(repeating: "x", count: 200)
+        let clean = settings.sanitized().call
+        #expect(clean.volume == 80)
+        #expect(clean.voiceID == "abc123script")
+        #expect(clean.voiceName.count == RaceCallSettings.maxVoiceNameLength)
+        settings.call.voiceID = ""
+        #expect(settings.sanitized().call.voiceName.isEmpty)
+
+        let old = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"heckling":false}"#.utf8))
+        #expect(old.call == RaceCallSettings())
+        let partial = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"call":{"voice":"builtIn"}}"#.utf8))
+        #expect(partial.call.voice == .builtIn)
+        #expect(partial.call.volume == 100)
+        #expect(!RaceCallSettings.Voice.off.label.isEmpty)
+        var off = RaceCallSettings()
+        off.voice = .off
+        #expect(!off.hasCaller)
+    }
+
+    @Test func theStaffPageCanSetTheCallerButNeverSeesTheKey() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let api = SettingsAPI(store: store, room: PickRoom())
+        let headers = ["x-access-code": store.accessCode]
+        let patch = HTTPRequest(method: "PATCH", path: "/api/settings", headers: headers,
+                                body: Data(#"{"call":{"voice":"builtIn","sounds":false,"volume":40,"voiceID":"","voiceName":""}}"#.utf8))
+        let response = api.respond(to: patch, from: "p", now: Date())
+        #expect(response.status == 200)
+        #expect(store.settings.call.voice == .builtIn)
+        #expect(!store.settings.call.sounds)
+        #expect(store.settings.call.volume == 40)
+
+        let body = String(decoding: response.body, as: UTF8.self)
+        let root = try JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+        let catalog = root?["catalog"] as? [String: Any]
+        #expect((catalog?["callers"] as? [[String: Any]])?.count == 3)
+        #expect(catalog?["callerKeySet"] is Bool)
+        #expect(!body.lowercased().contains("apikey") && !body.lowercased().contains("api_key") && !body.contains("xi-api"))
+    }
+
+    @Test func aKeyIsOneRunOfPrintableCharacters() {
+        #expect(VoiceKey.clean("  sk_0123456789abcdef \n") == "sk_0123456789abcdef")
+        #expect(VoiceKey.clean("short") == nil)
+        #expect(VoiceKey.clean("sk_0123 456789abcdef") == nil)
+        #expect(VoiceKey.clean("sk_0123456789abcdéf") == nil)
+        #expect(VoiceKey.clean(String(repeating: "a", count: 201)) == nil)
+        #expect(VoiceKey.hint("sk_0123456789abcdef") == "••••cdef")
+    }
+
+    @Test func aSpeechRequestCarriesTheKeyInAHeaderAndTheLineInTheBody() throws {
+        let request = ElevenLabs.speechRequest(text: "And they're off!", voice: "voice123", model: "eleven_v4_turbo", key: "sk_test_key")
+        #expect(request.url?.absoluteString == "https://api.elevenlabs.io/v1/text-to-speech/voice123?output_format=mp3_44100_128")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "xi-api-key") == "sk_test_key")
+        #expect(request.url?.absoluteString.contains("sk_test_key") == false)
+        let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+        #expect(body?["text"] as? String == "[excited] And they're off!")
+        #expect(body?["model_id"] as? String == "eleven_v4_turbo")
+        #expect((body?["voice_settings"] as? [String: Any])?["speed"] as? Double == 1.2)
+    }
+
+    @Test func theEnergySettingMakesTheCallerQuickerAndMoreWorkedUp() throws {
+        func sent(_ model: String, _ energy: RaceCallSettings.Energy, peak: Bool) throws -> (text: String, voice: [String: Any]) {
+            let request = ElevenLabs.speechRequest(text: "Down the stretch!", voice: "v1", model: model, key: "k", energy: energy, peak: peak)
+            let body = try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            return (body["text"] as? String ?? "", body["voice_settings"] as? [String: Any] ?? [:])
+        }
+        // The service's top speed is 1.2; the TV plays the recording faster still.
+        #expect(try sent("eleven_v4_turbo", .hyped, peak: false).voice["speed"] as? Double == 1.2)
+        #expect(try sent("eleven_v4_turbo", .flatOut, peak: false).voice["speed"] as? Double == 1.2)
+        let order = RaceCallSettings.Energy.allCases
+        #expect(order == [.lively, .hyped, .flatOut])
+        for (calmer, wilder) in zip(order, order.dropFirst()) {
+            #expect(calmer.playback < wilder.playback)
+            #expect(calmer.pace < wilder.pace)
+            #expect(calmer.stability > wilder.stability)
+            #expect(calmer.style < wilder.style)
+            #expect(calmer.speechRate < wilder.speechRate)
+            #expect(calmer.speed <= wilder.speed)
+        }
+        #expect(order.allSatisfy { (0.7...1.2).contains($0.speed) && !$0.label.isEmpty })
+        // The newer models are told how to say it; the older one would read the direction out, so it is not sent one.
+        #expect(try sent("eleven_v4_turbo", .hyped, peak: true).text == "[excited] Down the stretch!")
+        #expect(try sent("eleven_v4_turbo", .flatOut, peak: true).text == "[shouting] Down the stretch!")
+        #expect(try sent("eleven_v4_turbo", .flatOut, peak: false).text == "[excited] Down the stretch!")
+        #expect(try sent("eleven_flash_v2_5", .flatOut, peak: true).text == "Down the stretch!")
+        // A different delivery is a different recording.
+        #expect(Set(order.map { ElevenLabs.style($0, peak: false) }).count == 3)
+        #expect(ElevenLabs.style(.flatOut, peak: true) != ElevenLabs.style(.flatOut, peak: false))
+        #expect(ElevenLabs.style(.hyped, peak: true) == ElevenLabs.style(.hyped, peak: false))
+
+        // Old settings get the default; a made-up energy does not get in.
+        let old = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"call":{"voice":"service"}}"#.utf8))
+        #expect(old.call.energy == .hyped)
+        #expect((try? JSONDecoder().decode(RaceCallSettings.self, from: Data(#"{"energy":"ludicrous"}"#.utf8))) == nil)
+    }
+
+    @Test func theCallerTalksRightThroughTheRace() {
+        var random = SystemRandomNumberGenerator()
+        for energy in RaceCallSettings.Energy.allCases {
+            for heckling in [true, false] {
+                var talk = 0.0, total = 0.0
+                for seconds in [0, 180] {
+                    for race in races(15, seconds: seconds) {
+                        let call = RaceCallScript.plan(timeline: race.timeline, goats: goats(&random), winner: race.result.winnerIndex,
+                                                       heckling: heckling, seed: race.result.seed, pace: energy.pace)
+                        // From once the field has sorted itself out to the line.
+                        let body = call.filter { $0.time >= 4 }
+                        for (line, next) in zip(body, body.dropFirst()) {
+                            let silence = next.time - (line.time + line.seconds)
+                            #expect(silence <= 3.0, "\(String(format: "%.1f", silence))s of silence after \"\(line.text)\" in a \(Int(race.timeline.duration))s race")
+                        }
+                        talk += body.dropLast().reduce(0) { $0 + $1.seconds }
+                        total += race.timeline.duration - 4
+                        // The running order may come round again in a long race, but never soon.
+                        for (index, line) in call.enumerated() {
+                            if let earlier = call[..<index].last(where: { $0.text == line.text }) {
+                                #expect(line.kind == .filler && line.time - earlier.time >= 30, "\"\(line.text)\" again after \(Int(line.time - earlier.time))s")
+                            }
+                        }
+                    }
+                }
+                #expect(talk / total >= 0.8)
+            }
+        }
+    }
+
+    @Test func aQuickerCallerFitsMoreInAndStillNeverTalksOverItself() {
+        var calm = 0, quick = 0
+        for race in races(25) {
+            var random = SystemRandomNumberGenerator()
+            let goats = goats(&random)
+            func call(_ pace: Double) -> [RaceCallLine] {
+                RaceCallScript.plan(timeline: race.timeline, goats: goats, winner: race.result.winnerIndex, heckling: true,
+                                    seed: race.result.seed, pace: pace)
+            }
+            let fast = call(RaceCallSettings.Energy.flatOut.pace)
+            calm += call(1).count
+            quick += fast.count
+            #expect(fast.first?.kind == .off && fast.last?.kind == .finish)
+            for (line, next) in zip(fast, fast.dropFirst()) {
+                #expect(line.time + line.seconds <= next.time + 0.001, "\"\(line.text)\" runs into \"\(next.text)\"")
+                #expect(line.seconds < RaceCallScript.seconds(toSay: line.text))
+            }
+        }
+        #expect(quick > calm)
+    }
+
+    @Test func announcerVoicesComeFirstAndSlowOnesLast() throws {
+        let json = #"""
+        {"voices":[
+          {"public_owner_id":"own1","voice_id":"slow1","name":"Serena","accent":"american","gender":"female","age":"middle_aged","descriptive":"calm","use_case":"narrative_story","description":"A soothing voice for meditation and audiobook narration.","preview_url":"https://api.elevenlabs.io/v1/voices/slow1/preview","is_added_by_user":false},
+          {"public_owner_id":"own2","voice_id":"hype1","name":"Duke - Sports Announcer","accent":"american","gender":"male","age":"middle_aged","descriptive":"hyped","use_case":"entertainment_tv","description":"High energy\nplay by play commentator.","preview_url":"http://insecure.example/x.mp3","is_added_by_user":true},
+          {"public_owner_id":"own3","voice_id":"plain1","name":"Sam"},
+          {"voice_id":"nobody","name":"No owner"}
+        ],"has_more":false}
+        """#
+        let voices = ElevenLabs.libraryVoices(from: Data(json.utf8))
+        #expect(voices.map(\.id) == ["hype1", "plain1", "slow1"])
+        #expect(voices[0].added && !voices[2].added)
+        #expect(voices[0].about == "american · male · middle aged · hyped · entertainment tv · High energy play by play commentator.")
+        #expect(voices[0].preview == nil)   // only ever fetched over https
+        #expect(voices[2].preview?.host == "api.elevenlabs.io")
+        #expect(ElevenLabs.libraryVoices(from: Data("{}".utf8)).isEmpty)
+        #expect(ElevenLabs.callerScore("a calm, soothing narrator") < 0)
+        #expect(ElevenLabs.callerScore("Female sports commentator") == ElevenLabs.callerScore("sports commentator"))
+
+        let search = ElevenLabs.libraryRequest(search: "horse racing & more", key: "sk_test_key")
+        let items = URLComponents(url: try #require(search.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(search.url?.path == "/v1/shared-voices")
+        #expect(items.first { $0.name == "search" }?.value == "horse racing & more")
+        #expect(search.url?.absoluteString.contains("sk_test_key") == false)
+        #expect(search.value(forHTTPHeaderField: "xi-api-key") == "sk_test_key")
+
+        let odd = LibraryVoice(id: "hype1/../x", owner: "own2?a=b", name: "Duke", about: "", preview: nil, added: false)
+        let add = ElevenLabs.addRequest(odd, key: "sk_test_key")
+        #expect(add.httpMethod == "POST")
+        #expect(add.url?.absoluteString == "https://api.elevenlabs.io/v1/voices/add/own2%3Fa%3Db/hype1%2F%2E%2E%2Fx")
+        let body = try JSONSerialization.jsonObject(with: add.httpBody ?? Data()) as? [String: Any]
+        #expect(body?["new_name"] as? String == "Duke")
+        // A key that is fine but not allowed to add voices says so, and is not called a bad key.
+        let refused = ElevenLabs.error(status: 401, body: Data(#"{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_write."}}"#.utf8))
+        #expect(refused == .refused("The API key you used is missing the permission voices_write."))
+    }
+
+    @Test func theServicesRefusalsAreTurnedIntoPlainWords() {
+        func error(_ status: Int, _ body: String) -> VoiceError { ElevenLabs.error(status: status, body: Data(body.utf8)) }
+        #expect(error(401, #"{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}"#) == .badKey)
+        #expect(error(401, #"{"detail":{"status":"quota_exceeded","message":"This request exceeds your quota."}}"#) == .outOfCredit)
+        #expect(error(429, "") == .busy)
+        #expect(error(503, "<html>") == .busy)
+        #expect(error(404, #"{"detail":{"status":"voice_not_found","message":"A voice with that id does not exist."}}"#) == .noVoice)
+        #expect(error(422, #"{"detail":[{"loc":["body","model_id"],"msg":"model not available","type":"value_error"}]}"#) == .refused("model not available"))
+        #expect(error(400, "nonsense") == .refused("error 400"))
+        // What the service says goes on a TV: one short line of ordinary characters.
+        let long = ElevenLabs.message(in: Data(("{\"detail\":\"" + String(repeating: "a", count: 400) + "\\u0007\"}").utf8))
+        #expect(long.count == 140)
+        for problem in [VoiceError.noKey, .badKey, .outOfCredit, .busy, .noVoice, .offline, .refused("x")] {
+            #expect(!problem.message.isEmpty)
+        }
+    }
+
+    @Test func voicesAreReadFromTheServicesListAndTheMostCallerLikeIsChosen() {
+        let json = #"""
+        {"voices":[
+          {"voice_id":"a1","name":"Rachel","category":"premade","labels":{"gender":"female","use_case":"narration"},"description":"calm"},
+          {"voice_id":"b2","name":"Big Mike","labels":{"use_case":"sports commentator","accent":"american"},"description":"An energetic announcer"},
+          {"voice_id":"c3","name":"Whisper"},
+          {"name":"No id"}
+        ],"has_more":false,"total_count":3}
+        """#
+        let voices = ElevenLabs.voices(from: Data(json.utf8))
+        #expect(voices.map(\.id) == ["a1", "b2", "c3"])
+        #expect(voices[1].about.contains("sports commentator"))
+        #expect(ElevenLabs.bestCaller(among: voices)?.id == "b2")
+        // With nothing to go on, the first voice on the account.
+        #expect(ElevenLabs.bestCaller(among: [voices[2], voices[0]])?.id == "c3")
+        #expect(ElevenLabs.bestCaller(among: []) == nil)
+        #expect(ElevenLabs.voices(from: Data("not json".utf8)).isEmpty)
+    }
+
+    @Test func aLineIsOnlyPaidForOnce() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("clips-\(UUID().uuidString)", isDirectory: true)
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let clips = VoiceClips(folder: folder, defaults: defaults)
+        #expect(clips.cached("And they're off!", voice: "v1") == nil)
+        clips.keep(Data([1, 2, 3]), for: "And they're off!", voice: "v1")
+        #expect(clips.cached("And they're off!", voice: "v1") == Data([1, 2, 3]))
+        // A different voice, or different words, is a different recording.
+        #expect(clips.cached("And they're off!", voice: "v2") == nil)
+        #expect(clips.cached("And they're off", voice: "v1") == nil)
+        #expect(clips.cached("And they're off!", voice: "v1", style: "flatOut!") == nil)
+        #expect(clips.charactersVoiced == 16)
+        #expect(clips.count == 1)
+        // The file name gives away neither the words nor the voice.
+        let name = clips.file(for: "Jake's Mis-Steak wins it!", voice: "v1").lastPathComponent
+        #expect(!name.contains("Jake") && !name.contains("v1"))
+        clips.removeAll()
+        #expect(clips.count == 0)
+    }
+}

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var deepLink = UserDefaults.standard.string(forKey: "settingsCharacter")
     @State private var showVenue = ProcessInfo.processInfo.arguments.contains("-settingsVenue")
     @State private var showPrize = ProcessInfo.processInfo.arguments.contains("-settingsPrize")
+    @State private var showCaller = ProcessInfo.processInfo.arguments.contains("-settingsCaller")
     /// Debug: `-settingsPlace <spot id>` opens the Back Office on that spot of the course.
     @State private var showPlace = UserDefaults.standard.string(forKey: "settingsPlace").flatMap(Scenery.spot) != nil
 
@@ -144,6 +145,11 @@ struct SettingsView: View {
                 Section("The show") {
                     Toggle("Heckling during the race", isOn: $store.settings.heckling)
                     NavigationLink {
+                        CallerView(store: store)
+                    } label: {
+                        LabeledContent("Race caller and sound", value: store.settings.call.voice.label)
+                    }
+                    NavigationLink {
                         PrizeView(store: store)
                     } label: {
                         LabeledContent("Prize", value: store.settings.prizeHeadline)
@@ -168,6 +174,9 @@ struct SettingsView: View {
             }
             .navigationDestination(isPresented: $showPrize) {
                 PrizeView(store: store)
+            }
+            .navigationDestination(isPresented: $showCaller) {
+                CallerView(store: store)
             }
             .navigationDestination(isPresented: $showVenue) {
                 VenueView(store: store)
@@ -645,5 +654,246 @@ private struct PhoneControlView: View {
         }
         .navigationTitle("Phone control")
         .onAppear { server.sync() }
+    }
+}
+
+/// How the race sounds, and the voice service's key.
+/// Announcer voices from ElevenLabs' public voice library: hear one, then add it to the account
+/// and have it call the races.
+private struct VoiceLibraryView: View {
+    @Bindable var store: SettingsStore
+    @State private var query = "sports announcer"
+    @State private var found: [LibraryVoice] = []
+    /// The voice whose sample was played last: pressing it again takes it.
+    @State private var heard: String?
+    @State private var busy = false
+    @State private var status = ""
+
+    var body: some View {
+        List {
+            Section {
+                TextField("Search the voice library", text: $query)
+                    .onSubmit { Task { await search() } }
+            } footer: {
+                Text("Press a voice once to hear it. Press it again to add it to the ElevenLabs account and have it call the races. Other searches worth trying: horse racing, commentator, hype.")
+            }
+            Section {
+                ForEach(found) { voice in
+                    Button {
+                        Task { await press(voice) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(voice.name)
+                                Spacer()
+                                Text(note(for: voice)).foregroundStyle(.secondary)
+                            }
+                            if !voice.about.isEmpty {
+                                Text(voice.about).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                    }
+                    .disabled(busy)
+                }
+            } header: {
+                if !status.isEmpty { Text(status) }
+            }
+        }
+        .navigationTitle("Find an announcer voice")
+        .task {
+            #if DEBUG
+            // `-settingsVoicesDemo` shows the page with made-up voices, to look at it without an account.
+            if ProcessInfo.processInfo.arguments.contains("-settingsVoicesDemo") {
+                found = ElevenLabs.libraryVoices(from: Data(#"{"voices":[{"public_owner_id":"a","voice_id":"v1","name":"Duke - Sports Announcer","accent":"american","gender":"male","age":"middle_aged","descriptive":"hyped","use_case":"entertainment_tv","description":"High energy play by play commentator for sports, racing and big event promos."},{"public_owner_id":"b","voice_id":"v2","name":"Trackside Tom","accent":"british","gender":"male","age":"old","descriptive":"excited","use_case":"characters_animation","description":"Fast horse racing commentary.","is_added_by_user":true},{"public_owner_id":"c","voice_id":"v3","name":"Serena","descriptive":"calm","description":"A soothing narrator."}]}"#.utf8))
+                heard = "v1"
+                status = "Press Duke - Sports Announcer again to use it."
+                return
+            }
+            #endif
+            if found.isEmpty { await search() }
+        }
+        .onDisappear { RaceAudio.shared.stop() }
+    }
+
+    private func note(for voice: LibraryVoice) -> String {
+        if voice.added { return "On the account" }
+        return heard == voice.id ? "Press again to use" : ""
+    }
+
+    private func search() async {
+        guard let key = VoiceKey.read() else { status = VoiceError.noKey.message; return }
+        busy = true
+        status = "Looking…"
+        do {
+            found = try await ElevenLabs(key: key).library(search: query)
+            status = found.isEmpty ? "Nothing found for that. Try another search." : ""
+        } catch {
+            status = (error as? VoiceError)?.message ?? "Couldn't search the voice library."
+        }
+        heard = nil
+        busy = false
+    }
+
+    private func press(_ voice: LibraryVoice) async {
+        if heard != voice.id {
+            heard = voice.id
+            status = "Playing \(voice.name)…"
+            let problem = await RaceAudio.shared.preview(voice, volume: store.settings.call.volume)
+            if voice.added {
+                status = problem ?? "\(voice.name) is already on the account: choose it under Voice on the page before."
+            } else {
+                status = (problem.map { $0 + " " } ?? "") + "Press \(voice.name) again to use it."
+            }
+            return
+        }
+        guard !voice.added else { return }
+        guard let key = VoiceKey.read() else { status = VoiceError.noKey.message; return }
+        busy = true
+        status = "Adding \(voice.name)…"
+        do {
+            let id = try await ElevenLabs(key: key).add(voice)
+            store.settings.call.voiceID = id
+            store.settings.call.voiceName = String(voice.name.prefix(RaceCallSettings.maxVoiceNameLength))
+            status = "\(voice.name) now calls the races. Go back and choose Hear a sample."
+        } catch {
+            status = (error as? VoiceError)?.message ?? "Couldn't add that voice."
+        }
+        busy = false
+    }
+}
+
+private struct CallerView: View {
+    @Bindable var store: SettingsStore
+    @State private var typedKey = ""
+    @State private var keyHint = VoiceKey.read().map(VoiceKey.hint)
+    @State private var voices: [ServiceVoice] = []
+    @State private var status = ""
+    @State private var working = false
+    @State private var showLibrary = ProcessInfo.processInfo.arguments.contains("-settingsVoices")
+
+    private static let sample = "And down the stretch they come! Number four is flying on the outside! It's anybody's race!"
+
+    var body: some View {
+        List {
+            Section {
+                Picker("Who calls the race", selection: $store.settings.call.voice) {
+                    ForEach(RaceCallSettings.Voice.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+                if store.settings.call.voice != .off {
+                    Picker("Energy", selection: $store.settings.call.energy) {
+                        ForEach(RaceCallSettings.Energy.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                }
+                Toggle("Fanfare, bell, hooves and crowd", isOn: $store.settings.call.sounds)
+                Picker("Volume", selection: $store.settings.call.volume) {
+                    ForEach(RaceCallSettings.volumes, id: \.self) { Text("\($0)%").tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+            } footer: {
+                Text("The caller describes the race as it happens: the break, who takes the lead, the stretch, the winner. With heckling on, the cast's lines are read out in between. Every line is also shown on screen, so it works in a loud room. Energy sets how fast and how worked up the call is: Flat out is the quickest, and shouts the off and the finish.")
+            }
+
+            if store.settings.call.voice == .service {
+                Section {
+                    if let hint = keyHint {
+                        LabeledContent("API key", value: hint)
+                        if voices.isEmpty {
+                            LabeledContent("Voice", value: store.settings.call.voiceName.isEmpty ? "Chosen at the first race" : store.settings.call.voiceName)
+                        } else {
+                            Picker("Voice", selection: voice) {
+                                ForEach(voices) { Text($0.name).tag($0.id) }
+                            }
+                            .pickerStyle(.navigationLink)
+                        }
+                        Button("Find an announcer voice") { showLibrary = true }
+                        LabeledContent("Sent to be voiced so far", value: "\(VoiceClips.shared.charactersVoiced) characters")
+                        Button("Remove the key", role: .destructive) {
+                            VoiceKey.store("")
+                            keyHint = nil
+                            voices = []
+                            status = ""
+                        }
+                    } else {
+                        SecureField("ElevenLabs API key", text: $typedKey)
+                            .onSubmit(saveKey)
+                        Button("Save the key", action: saveKey)
+                            .disabled(VoiceKey.clean(typedKey) == nil)
+                    }
+                } header: {
+                    Text("ElevenLabs")
+                } footer: {
+                    Text("Make the key at elevenlabs.io (Developers, API keys) and type it here; an iPhone nearby can be the keyboard. It is kept on this Apple TV only. Goat names and the cast's lines are sent to ElevenLabs to be spoken. Each new line uses that account's credit once; after that it is kept and reused, until the voice or the energy changes. Without a key the race still has its captions and sounds. Most of ElevenLabs' standard voices are narrators and sound slow calling a race: Find an announcer voice lists sports announcers from its voice library.")
+                }
+            }
+
+            Section {
+                Button(working ? "Asking…" : "Hear a sample") {
+                    Task { await hearSample() }
+                }
+                .disabled(working)
+                if !status.isEmpty {
+                    Text(status)
+                }
+            }
+        }
+        .navigationTitle("Race caller and sound")
+        .navigationDestination(isPresented: $showLibrary) { VoiceLibraryView(store: store) }
+        .task {
+            await loadVoices()
+            #if DEBUG
+            // `-callSample` says the sample line on arrival and prints how it went.
+            if ProcessInfo.processInfo.arguments.contains("-callSample") {
+                await hearSample()
+                print("call sample:", status.isEmpty ? "spoken as \(store.settings.call.energy.rawValue) by \(store.settings.call.voiceName)" : status)
+            }
+            #endif
+        }
+    }
+
+    private var voice: Binding<String> {
+        Binding {
+            store.settings.call.voiceID
+        } set: { id in
+            store.settings.call.voiceID = id
+            store.settings.call.voiceName = voices.first { $0.id == id }?.name ?? ""
+        }
+    }
+
+    private func saveKey() {
+        guard let kept = VoiceKey.store(typedKey) else {
+            status = "That doesn't look like a key. Check it and try again."
+            return
+        }
+        typedKey = ""
+        keyHint = VoiceKey.hint(kept)
+        status = ""
+        Task { await loadVoices() }
+    }
+
+    /// The account's voices, for the picker. The first time, picks the one most like a race caller.
+    private func loadVoices() async {
+        guard store.settings.call.voice == .service, let key = VoiceKey.read() else { return }
+        do {
+            // The ones that sound like announcers come first in the list.
+            let found = ElevenLabs.callersFirst(try await ElevenLabs(key: key).voices()) { $0.name + " " + $0.about }
+            voices = found
+            if !found.contains(where: { $0.id == store.settings.call.voiceID }), let best = ElevenLabs.bestCaller(among: found) {
+                store.settings.call.voiceID = best.id
+                store.settings.call.voiceName = best.name
+            }
+            if found.isEmpty { status = VoiceError.noVoice.message }
+        } catch {
+            status = (error as? VoiceError)?.message ?? "Couldn't load the voices."
+        }
+    }
+
+    private func hearSample() async {
+        working = true
+        status = ""
+        let problem = await RaceAudio.shared.test(store.settings.call, line: Self.sample)
+        status = problem ?? (store.settings.call.voice == .service && keyHint == nil ? VoiceError.noKey.message : "")
+        working = false
     }
 }

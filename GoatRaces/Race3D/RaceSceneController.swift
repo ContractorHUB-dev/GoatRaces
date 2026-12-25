@@ -33,7 +33,8 @@ final class RaceSceneController: NSObject, SCNSceneRendererDelegate {
     let cameraNode = SCNNode()
 
     private let config: RaceConfig
-    private let timeline: RaceTimeline
+    /// Where every goat is at every moment of this race. The caller's script is written from it.
+    let timeline: RaceTimeline
     private let winner: Int
     private let lineup: [Goat]
     private let goats: [GoatNode]

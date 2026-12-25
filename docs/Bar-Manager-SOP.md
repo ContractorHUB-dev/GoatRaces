@@ -141,7 +141,7 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
 | **Rig the goats** | Make a character more or less likely to win. See the note below. |
 | **The cast** | The characters the goats are named after, and their one-liners. Add, edit or delete. |
 | **Scenery** | The eight buildings the goats run past. Change the kind of building and what its sign says. |
-| **The show** | Heckling during the race, on or off. |
+| **The show** | Heckling during the race, on or off. Who calls the race, the sound effects, and the volume. |
 | **Picking goats** | **One pick per phone**, on or off. |
 | **This venue's profile** | Save all settings as a file, or load a saved one. |
 
@@ -158,6 +158,25 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
   with that in mind.
 - **Races start**: when staff press Start, or on their own every few minutes with a countdown on
   the start screen.
+
+### The race caller and sound
+
+Each race has a bugle call, a starting bell, hooves and a crowd, and a caller who describes the
+race: who breaks first, who takes the lead, the stretch and the winner. Every line is also shown
+on screen as a caption.
+
+- Make sure the TV's sound is on and loud enough for the room before the first race.
+- **Who calls the race** has three settings: nobody (captions only), the Apple TV's own voice,
+  or a race caller voiced by ElevenLabs.
+- The ElevenLabs caller needs an API key from the owner's ElevenLabs account. It is typed once
+  on the TV: Back Office > **The show** > **Race caller and sound**. Choose **Hear a sample** to
+  check it. Without a key the race still has captions and sound effects.
+- **Energy** sets how fast and excited the call is: Lively, Hyped or Flat out.
+- If the caller sounds slow, it is the voice. On the same page choose **Find an announcer
+  voice**: press a voice once to hear it, press it again to use it. It is added to the
+  ElevenLabs account.
+- Each new line the caller says uses a little of that account's credit, once. If the caller
+  goes quiet, open that page: it says whether the key was refused or the credit has run out.
 
 ### About "Rig the goats"
 

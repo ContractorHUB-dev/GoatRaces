@@ -136,6 +136,9 @@ enum SettingsWebPage {
   <section>
     <h2>The show</h2>
     <div class="row"><label for="heckling">Heckling during the race</label><input id="heckling" type="checkbox"></div>
+    <div id="callerBox"></div>
+    <div class="row"><label for="callSounds">Fanfare, bell, hooves and crowd</label><input id="callSounds" type="checkbox"></div>
+    <p class="note" id="callerNote"></p>
   </section>
   <section>
     <h2>Picking goats</h2>
@@ -389,6 +392,18 @@ enum SettingsWebPage {
     $('onePick').checked = settings.onePickPerAddress !== false;
     if (document.activeElement !== $('wifi')) { $('wifi').value = settings.wifiName || ''; }
     $('heckling').checked = settings.heckling !== false;
+    var call = settings.call || (settings.call = {});
+    $('callerBox').replaceChildren(
+      choose('Who calls the race', catalog.callers, call.voice || 'service', function (value) { call.voice = value; save(); }),
+      choose('Energy of the call', catalog.energies, call.energy || 'hyped', function (value) { call.energy = value; save(); }),
+      choose('Volume', catalog.volumes, call.volume || 100, function (value) { call.volume = Number(value); save(); }));
+    $('callSounds').checked = call.sounds !== false;
+    $('callerNote').textContent = call.voice === 'service'
+      ? (catalog.callerKeySet
+        ? 'The caller is voiced by ElevenLabs' + (call.voiceName ? ' (' + call.voiceName + ')' : '') + '. To change the voice or the key, use the Back Office on the TV.'
+        : 'The race caller needs an ElevenLabs API key, typed into the Back Office on the TV (The show, Race caller and sound). Until then the call shows as captions only.')
+      : 'The caller describes the race as it happens, out loud and in captions.';
+    $('callerNote').textContent += ' Energy sets how fast and how worked up the call is.';
     $('prize').maxLength = catalog.limits.prize;
     $('prizeChips').replaceChildren.apply($('prizeChips'), catalog.prizes.map(function (prize) {
       var on = prize.toLowerCase() === catalog.prize.toLowerCase();
@@ -476,6 +491,7 @@ enum SettingsWebPage {
   };
 
   $('heckling').onchange = function () { settings.heckling = $('heckling').checked; save(); };
+  $('callSounds').onchange = function () { (settings.call || (settings.call = {})).sounds = $('callSounds').checked; save(); };
   // A typed prize becomes the prize and goes on the saved list.
   function usePrize() {
     var text = $('prize').value.trim();
