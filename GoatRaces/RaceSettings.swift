@@ -53,6 +53,8 @@ struct RaceSettings: Codable, Equatable {
     var randoms: GoatCharacter = GoatCharacter.seedRandoms
     var hiddenPlaces: Set<String> = []
     var heckling = true
+    /// Whether the race screen shows each roll of the die as it is run.
+    var showDice = false
     /// What the next race is for. Blank means `fallbackPrize`.
     var prize = ""
     /// Prizes staff keep on hand, to switch between without typing.
@@ -102,6 +104,7 @@ struct RaceSettings: Codable, Equatable {
         randoms = try c.decodeIfPresent(GoatCharacter.self, forKey: .randoms) ?? GoatCharacter.seedRandoms
         hiddenPlaces = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenPlaces) ?? []
         heckling = try c.decodeIfPresent(Bool.self, forKey: .heckling) ?? true
+        showDice = try c.decodeIfPresent(Bool.self, forKey: .showDice) ?? false
         prize = try c.decodeIfPresent(String.self, forKey: .prize) ?? ""
         prizes = try c.decodeIfPresent([String].self, forKey: .prizes) ?? Self.starterPrizes
         wifiName = try c.decodeIfPresent(String.self, forKey: .wifiName) ?? ""
@@ -189,6 +192,7 @@ struct RaceSettings: Codable, Equatable {
         clean.randoms = Self.tidied(randoms, asRandoms: true, ids: &ids, names: &names)
         clean.hiddenPlaces = hiddenPlaces.intersection(Self.places.map(\.id))
         clean.heckling = heckling
+        clean.showDice = showDice
         clean.prize = Self.clip(prize, to: Self.maxPrizeLength) ?? ""
         var listed: Set<String> = []
         clean.prizes = Array(prizes.compactMap { Self.clip($0, to: Self.maxPrizeLength) }
@@ -326,7 +330,21 @@ final class SettingsStore {
         } else {
             settings = RaceSettings()
         }
+        // The app first shipped with the Boon Street team as its cast. A TV that still has any of
+        // them gets the seed cast in their place, once; whatever staff added themselves is kept.
+        if defaults.integer(forKey: Self.seedKey) < Self.seedVersion {
+            defaults.set(Self.seedVersion, forKey: Self.seedKey)
+            let kept = settings.cast.filter { !GoatCharacter.firstSeedIDs.contains($0.id) }
+            if kept.count < settings.cast.count {
+                let taken = Set(kept.map(\.id))
+                settings.cast = Array((GoatCharacter.seedCast.filter { !taken.contains($0.id) } + kept).prefix(RaceSettings.maxCast))
+                save()
+            }
+        }
     }
+
+    private static let seedKey = "settings.seedVersion"
+    private static let seedVersion = 2
 
     private func save() {
         guard let data = try? JSONEncoder().encode(settings) else { return }

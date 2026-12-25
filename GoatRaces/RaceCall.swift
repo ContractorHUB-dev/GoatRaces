@@ -38,10 +38,31 @@ struct RaceCallSettings: Codable, Equatable {
         /// Lower lets the voice swing further from its ordinary reading.
         var stability: Double { [.lively: 0.35, .hyped: 0.28, .flatOut: 0.2][self] ?? 0.3 }
         var style: Double { [.lively: 0.6, .hyped: 0.75, .flatOut: 0.9][self] ?? 0.7 }
-        /// Whether the off, the stretch and the finish are shouted.
-        var shouts: Bool { self == .flatOut }
         /// The Apple TV's own voice: 0.5 is its ordinary rate.
         var speechRate: Float { [.lively: 0.54, .hyped: 0.58, .flatOut: 0.62][self] ?? 0.56 }
+
+        // The call builds: each of these moves with how far into the race the line comes.
+
+        /// How much faster a line is played than it was recorded. The finish is the loudest line
+        /// but not the quickest: the winner's name is given room.
+        func playback(_ drama: RaceCallLine.Drama) -> Float {
+            playback + [.settled: 0, .building: 0.03, .driving: 0.07, .climax: 0.02][drama, default: 0]
+        }
+        /// The caller starts a little under full volume, so there is somewhere to go.
+        func loudness(_ drama: RaceCallLine.Drama) -> Float {
+            [.settled: 0.82, .building: 0.91, .driving: 1, .climax: 1][drama, default: 1]
+        }
+        /// Whether a line is shouted: the stretch and the finish, and at Lively only the finish.
+        func shouts(_ drama: RaceCallLine.Drama) -> Bool {
+            drama == .climax || (drama == .driving && self != .lively)
+        }
+        func speechRate(_ drama: RaceCallLine.Drama) -> Float {
+            speechRate + [.settled: 0, .building: 0.012, .driving: 0.03, .climax: 0.012][drama, default: 0]
+        }
+        /// The Apple TV's own voice goes up in pitch as the race does.
+        func pitch(_ drama: RaceCallLine.Drama) -> Float {
+            [.settled: 1.05, .building: 1.11, .driving: 1.18, .climax: 1.24][drama, default: 1.1]
+        }
     }
 
     static let volumes = [20, 40, 60, 80, 100]
@@ -101,16 +122,30 @@ struct RaceCallLine: Equatable, Identifiable {
     /// About how long the line takes to say, at the pace the call was written for.
     let seconds: Double
 
-    /// The lines the race builds to: called loudest.
-    var isPeak: Bool { kind == .off || kind == .stretch || kind == .late || kind == .finish }
+    /// How worked up the caller is. A big race call is an arc: brisk and exact while the field
+    /// settles, tighter as they turn for home, flat out down the stretch, and one great shout on
+    /// the line.
+    enum Drama: Int, Comparable, CaseIterable {
+        case settled, building, driving, climax
+        static func < (a: Drama, b: Drama) -> Bool { a.rawValue < b.rawValue }
+    }
+    let drama: Drama
 
-    init(id: Int, time: Double, kind: Kind, goat: Int, text: String, seconds: Double? = nil) {
+    /// The lines the race builds to: called loudest.
+    var isPeak: Bool { drama >= .driving }
+
+    init(id: Int, time: Double, kind: Kind, goat: Int, text: String, seconds: Double? = nil, drama: Drama? = nil) {
         self.id = id
         self.time = time
         self.kind = kind
         self.goat = goat
         self.text = text
         self.seconds = seconds ?? RaceCallScript.seconds(toSay: text)
+        switch kind {
+        case .finish: self.drama = .climax
+        case .off, .stretch, .late: self.drama = .driving
+        default: self.drama = drama ?? .settled
+        }
     }
 }
 
@@ -121,6 +156,11 @@ struct RaceCallLine: Equatable, Identifiable {
 /// a move, the half, the stretch and the finish, and between them the running order and the
 /// cast's roast lines, so the caller talks from the off to the line. Writing
 /// it up front is what lets a voice service record the lines in time.
+///
+/// It is written the way the great track callers call a big race. Early on the whole field is
+/// run through, with margins. From halfway the talk turns to who is closing and who is being
+/// caught. Down the stretch the lines get short and urgent, names are said twice, and nobody
+/// mentions the back of the field or cracks a joke. The finish says how it was won.
 enum RaceCallScript {
     /// Seconds between samples of the running order.
     private static let step = 0.25
@@ -175,6 +215,22 @@ enum RaceCallScript {
         func sample(_ time: Double) -> Int { min(max(Int(time / step), 0), orders.count - 1) }
         func order(at time: Double) -> [Int] { orders[sample(time)] }
 
+        // The half and the stretch, by how much of the course is run, not by the clock.
+        func time(atProgress wanted: Double) -> Double {
+            var low = 0.0, high = duration
+            for _ in 0..<24 {
+                let mid = (low + high) / 2
+                if timeline.progress(at: mid) < wanted { low = mid } else { high = mid }
+            }
+            return high
+        }
+        let half = time(atProgress: 0.5)
+        let stretch = min(time(atProgress: 0.76), duration - 9)
+        let drive = stretch > half + 4 ? stretch : time(atProgress: 0.76)
+        func drama(at time: Double) -> RaceCallLine.Drama {
+            time >= drive - 0.01 ? .driving : time >= half - 0.01 ? .building : .settled
+        }
+
         /// A line that would like to start at `time` and is not worth saying after `latest`.
         struct Wish { let time: Double; let latest: Double; let rank: Int; let kind: RaceCallLine.Kind; let goat: Int; let text: String }
         var wishes: [Wish] = []
@@ -197,7 +253,13 @@ enum RaceCallScript {
                 if holds {
                     leader = front
                     let time = Double(index) * step
-                    wishes.append(Wish(time: time, latest: time + 1.6, rank: 6, kind: .lead, goat: front, text: fresh([
+                    wishes.append(Wish(time: time, latest: time + 1.6, rank: 6, kind: .lead, goat: front, text: fresh(drama(at: time) == .driving ? [
+                        "\(name(front)) hits the front!",
+                        "\(name(front)) surges to the lead!",
+                        "Now \(name(front)) takes over! \(name(front)) in front!",
+                        "\(name(front)) puts a head in front!",
+                        "It's \(name(front)) now! \(name(front)) leads!",
+                    ] : [
                         "\(name(front)) takes the lead!",
                         "And now it's \(name(front)) in front!",
                         "\(name(front)) grabs the lead!",
@@ -218,7 +280,17 @@ enum RaceCallScript {
                     let time = Double(now) * step
                     if before - after >= 3, after > 0 {
                         busyUntil[goat] = now + window * 2
-                        wishes.append(Wish(time: time, latest: time + 2.0, rank: 5, kind: .mover, goat: goat, text: fresh([
+                        wishes.append(Wish(time: time, latest: time + 2.0, rank: 5, kind: .mover, goat: goat, text: fresh(drama(at: time) == .driving ? [
+                            "Here comes \(name(goat))! Here comes \(name(goat))!",
+                            "\(name(goat)) is flying down the outside!",
+                            "And \(name(goat)) is unleashing a furious run!",
+                            "\(name(goat)) is eating up the ground!",
+                        ] : drama(at: time) == .building ? [
+                            "\(name(goat)) is starting to roll!",
+                            "Now \(name(goat)) launches a bid!",
+                            "\(name(goat)) is picking them off one by one!",
+                            "Watch out for \(name(goat)), moving fast!",
+                        ] : [
                             "\(name(goat)) is making a move!",
                             "Here comes \(name(goat))!",
                             "\(name(goat)) is flying down the outside!",
@@ -236,27 +308,27 @@ enum RaceCallScript {
             }
         }
 
-        // The half and the stretch, by how much of the course is run, not by the clock.
-        func time(atProgress wanted: Double) -> Double {
-            var low = 0.0, high = duration
-            for _ in 0..<24 {
-                let mid = (low + high) / 2
-                if timeline.progress(at: mid) < wanted { low = mid } else { high = mid }
-            }
-            return high
-        }
-        let half = time(atProgress: 0.5)
         let halfOrder = order(at: half)
         wishes.append(Wish(time: half, latest: half + 2.0, rank: 7, kind: .halfway, goat: halfOrder[0], text: fresh([
             "Halfway home, it's \(name(halfOrder[0])) in front, \(name(halfOrder[1])) second!",
             "At the half, \(name(halfOrder[0])) leads, \(name(halfOrder[1])) right there!",
         ])))
-        let stretch = min(time(atProgress: 0.76), duration - 9)
         if stretch > half + 4 {
             let now = order(at: stretch)
             wishes.append(Wish(time: stretch, latest: stretch + 1.5, rank: 9, kind: .stretch, goat: now[0], text: fresh([
-                "Down the stretch they come! \(name(now[0])) leads, \(name(now[1])) is chasing!",
-                "Into the stretch! It's \(name(now[0])), with \(name(now[1])) closing!",
+                "They're into the stretch! \(name(now[0])) leads, \(name(now[1])) is chasing!",
+                "And they turn for home! It's \(name(now[0])), with \(name(now[1])) closing!",
+                "Here they come, spinning into the stretch! \(name(now[0])) in front, \(name(now[1])) in pursuit!",
+            ])))
+        }
+        // A furlong out, if there is a moment free for it.
+        let furlong = time(atProgress: 0.9)
+        if furlong > drive + 3, furlong < duration - 6 {
+            let now = order(at: furlong)
+            wishes.append(Wish(time: furlong, latest: furlong + 0.75, rank: 4, kind: .stretch, goat: now[0], text: fresh([
+                "A furlong to go! \(name(now[0])) and \(name(now[1]))!",
+                "Inside the final furlong! \(name(now[0])) leads!",
+                "One furlong left! It's \(name(now[0]))!",
             ])))
         }
 
@@ -307,7 +379,8 @@ enum RaceCallScript {
         var lastSaid: [String: Double] = [:]
         let again = 30.0
         var turn = 0
-        var role = rng.nextFace(sides: 6) - 1
+        let roles = 7
+        var role = rng.nextFace(sides: roles) - 1
         let goatLength = 2.0   // scene units, as on the standings
         func margin(_ lengths: Double) -> String? {
             switch lengths {
@@ -330,6 +403,47 @@ enum RaceCallScript {
             let distances = timeline.distances(at: time)
             func gap(_ ahead: Int, _ behind: Int) -> Double { (distances[now[ahead]] - distances[now[behind]]) / goatLength }
             let first = now[0], second = now[1], last = now[count - 1]
+            let mood = drama(at: time)
+            // Whether second is eating into the lead or being left, over the next few seconds.
+            let later = timeline.distances(at: min(time + 3, duration))
+            let trend = (later[first] - later[second]) / goatLength - gap(0, 1)
+            let closing = trend < -0.4, clearing = trend > 0.4
+
+            if mood == .driving {
+                // Down the stretch: short, urgent, about the ones who can still win it.
+                switch role {
+                case 0 where holds(0):
+                    var lines = ["\(name(first)) digs in!", "\(name(first)) is all out!", "\(name(first)) won't give in!",
+                                 "\(name(first)) kicks again!", "\(name(first)) is giving everything!", "Still \(name(first))! Still \(name(first))!"]
+                    if let by = margin(gap(0, 1)) { lines += ["\(name(first)) by \(by)!", "It's \(name(first)) by \(by)!"] }
+                    else { lines += ["\(name(first)) has flown!", "\(name(first)) is drawing off!"] }
+                    if closing { lines += ["Can \(name(first)) hold on?", "\(name(first)) is getting tired!"] }
+                    if clearing { lines += ["\(name(first)) is drawing away!", "\(name(first)) finds more!"] }
+                    return lines.map { (first, $0) }
+                case 1 where holds(1):
+                    var lines = ["\(name(second)) is coming!", "\(name(second)) won't go away!", "Here's \(name(second))! Here's \(name(second))!",
+                                 "\(name(second)) is still fighting!", "\(name(second)) keeps on coming!"]
+                    if closing { lines += ["\(name(second)) is closing with every stride!", "\(name(second)) is gaining! \(name(second)) is gaining!"] }
+                    if gap(0, 1) < 0.75 { lines += ["\(name(second)) is right alongside!", "\(name(second)) is at the leader's throat!"] }
+                    return lines.map { (second, $0) }
+                case 2 where count >= 4 && holds(2) && gap(0, 2) < 4:
+                    let third = now[2]
+                    return ["And \(name(third)) is in this too!", "\(name(third)) is charging down the outside!", "\(name(third)) is flying late!",
+                            "Don't forget \(name(third))!"].map { (third, $0) }
+                case 3 where holds(0) && holds(1):
+                    var lines = ["\(name(first)) and \(name(second))! \(name(first)) and \(name(second))!", "\(name(first)) or \(name(second))?",
+                                 "It's \(name(first))! It's \(name(second))!"]
+                    if gap(0, 1) < 1 { lines += ["\(name(first)) and \(name(second)), stride for stride!", "\(name(first)) and \(name(second)), head to head!",
+                                                 "Nothing between \(name(first)) and \(name(second))!"] }
+                    if count >= 4, gap(0, 2) < 1.5 { lines += ["Three of them across the track!", "Any one of three!"] }
+                    if count >= 4, gap(1, 2) > 3 { lines += ["It's a two-goat race!", "These two have it to themselves!"] }
+                    return lines.map { (first, $0) }
+                default:
+                    return []
+                }
+            }
+
+            let tense = mood == .building
             switch role {
             case 0 where holds(0):
                 var lines = ["\(name(first)) shows the way!", "\(name(first)) still in front!", "It's \(name(first)) out in front!",
@@ -337,17 +451,29 @@ enum RaceCallScript {
                              "\(name(first)) is the one to catch!", "\(name(first)) won't give it up!"]
                 if let by = margin(gap(0, 1)) { lines += ["\(name(first)) by \(by)!", "\(name(first)) leads by \(by)!"] }
                 else { lines += ["\(name(first)) has gone clear!", "\(name(first)) is out on its own!"] }
+                if tense {
+                    lines += ["\(name(first)) is being asked the question!", "\(name(first)) has a target on its back!"]
+                    if closing { lines += ["\(name(first))'s lead is shrinking!", "They're coming to get \(name(first))!"] }
+                    if clearing { lines += ["\(name(first)) is opening up!", "\(name(first)) is stretching them out!"] }
+                }
                 return lines.map { (first, $0) }
             case 1 where holds(1):
                 var lines = ["\(name(second)) sits second!", "\(name(second)) is right there in second!", "\(name(second)) is chasing hard!",
                              "\(name(second)) is tracking the leader!", "\(name(second)) holds second!", "Then it's \(name(second))!"]
                 if let by = margin(gap(0, 1)) { lines += ["\(name(second)) is \(by) off the lead!"] }
                 if gap(0, 1) < 1 { lines += ["\(name(second)) is breathing down the leader's neck!"] }
+                if tense {
+                    lines += ["\(name(second)) is winding up!", "\(name(second)) is poised to pounce!"]
+                    if closing { lines += ["\(name(second)) is cutting into the lead!", "\(name(second)) is reeling in \(name(first))!"] }
+                    if gap(0, 1) < 0.75 { lines += ["\(name(second)) ranges up alongside!"] }
+                }
                 return lines.map { (second, $0) }
             case 2 where count >= 4 && holds(2):
                 let third = now[2]
-                return ["\(name(third)) is third!", "\(name(third)) is running third on the outside!", "\(name(third)) is in the hunt in third!",
-                        "Then comes \(name(third)) in third!", "\(name(third)) is third and travelling!"].map { (third, $0) }
+                var lines = ["\(name(third)) is third!", "\(name(third)) is running third on the outside!", "\(name(third)) is in the hunt in third!",
+                             "Then comes \(name(third)) in third!", "\(name(third)) is third and travelling!"]
+                if tense { lines += ["\(name(third)) is full of run in third!", "\(name(third)) is lurking in third!"] }
+                return lines.map { (third, $0) }
             case 3 where count >= 4 && holds(0) && holds(1):
                 var lines = ["\(name(first)) leads from \(name(second))!", "It's \(name(first)), then \(name(second))!",
                              "\(name(first)) and \(name(second)) have it between them!"]
@@ -362,23 +488,38 @@ enum RaceCallScript {
                 let slot = 3 + (rng.nextFace(sides: count - 4) - 1)
                 guard abs((soon.firstIndex(of: now[slot]) ?? slot) - slot) <= 1 else { return [] }
                 let goat = now[slot]
-                return ["\(name(goat)) is midfield!", "\(name(goat)) is tucked in midpack!", "\(name(goat)) needs to get going!",
-                        "\(name(goat)) is waiting for a gap!", "\(name(goat)) is stuck in traffic!", "\(name(goat)) has work to do!",
-                        "\(name(goat)) is biding its time!"].map { (goat, $0) }
+                var lines = ["\(name(goat)) is midfield!", "\(name(goat)) is tucked in midpack!", "\(name(goat)) needs to get going!",
+                             "\(name(goat)) is waiting for a gap!", "\(name(goat)) is stuck in traffic!", "\(name(goat)) has work to do!",
+                             "\(name(goat)) is biding its time!"]
+                if tense { lines += ["\(name(goat)) is looking for racing room!", "\(name(goat)) has to go now!", "It's now or never for \(name(goat))!"] }
+                return lines.map { (goat, $0) }
             case 5 where holds(count - 1):
                 var lines = ["\(name(last)) trails the field!", "\(name(last)) is bringing up the rear!", "\(name(last)) has it all to do at the back!",
                              "\(name(last)) is dead last!", "Back to \(name(last)), last of all!", "\(name(last)) is giving them all a start!"]
                 if count >= 4 { lines += ["\(name(now[count - 2])) and \(name(last)) are at the back!"] }
+                if tense { lines += ["\(name(last)) will need a miracle from there!"] }
                 return lines.map { (last, $0) }
+            case 6 where count >= 5 && holds(0) && holds(1) && holds(2):
+                // The whole front of the field in one breath, the way a caller runs through it.
+                let by = margin(gap(0, 1)).map { " by \($0)" } ?? ", well clear"
+                var lines = ["\(name(first)) leads\(by), \(name(second)) is second, \(name(now[2])) third, then \(name(now[3])) and \(name(now[4]))!",
+                             "It's \(name(first))\(by), from \(name(second)) and \(name(now[2])), with \(name(now[3])) next!"]
+                if gap(2, 3) > 2, let back = margin(gap(2, 3)) {
+                    lines += ["\(name(first)), \(name(second)), \(name(now[2])), and then it's \(back) back to \(name(now[3]))!"]
+                }
+                return lines.map { (first, $0) }
             default:
                 return []
             }
         }
         func gapFiller(at time: Double, room: Double, after previous: Int?) -> Wish? {
+            let flatOut = drama(at: time) == .driving
             func usable(_ options: [(goat: Int, text: String)], sameGoat: Bool, repeats: Bool = false) -> [(goat: Int, text: String)] {
-                options.filter {
+                // Down the stretch a caller says the same thing again and again; before it, not twice in half a minute.
+                let wait = flatOut ? 7.0 : again
+                return options.filter {
                     (sameGoat || $0.goat != previous) && !said.contains($0.text) && spoken($0.text) + breath <= room
-                        && (repeats ? time - (lastSaid[$0.text] ?? -again) >= again : !used.contains($0.text))
+                        && (repeats ? time - (lastSaid[$0.text] ?? -wait) >= wait : !used.contains($0.text))
                 }
             }
             func roast() -> [(goat: Int, text: String)] {
@@ -398,26 +539,37 @@ enum RaceCallScript {
             turn += 1
             var kind = RaceCallLine.Kind.filler
             var options: [(goat: Int, text: String)] = []
-            // Every third line is one of the cast's, if there is one that fits.
-            if heckling, turn % 3 == 0 {
+            // Every third line is one of the cast's, if there is one that fits. Not down the stretch:
+            // nobody cracks a joke with the line in sight.
+            if heckling, !flatOut, turn % 3 == 0 {
                 options = usable(roast(), sameGoat: true)
                 if !options.isEmpty { kind = .roast }
             }
             // Otherwise work through the field: the leader, second, third, the pack, the back.
             for sameGoat in [false, true] where options.isEmpty {
-                for _ in 0..<6 where options.isEmpty {
+                for _ in 0..<roles where options.isEmpty {
                     options = usable(running(role, at: time), sameGoat: sameGoat)
-                    role = (role + 1) % 6
+                    role = (role + 1) % roles
                 }
             }
-            if options.isEmpty, heckling {
+            if options.isEmpty, heckling, !flatOut {
                 options = usable(roast(), sameGoat: true)
                 if !options.isEmpty { kind = .roast }
             }
             // Everything new has been said: the running order again, rather than silence.
-            for _ in 0..<6 where options.isEmpty {
+            for _ in 0..<roles where options.isEmpty {
                 options = usable(running(role, at: time), sameGoat: true, repeats: true)
-                role = (role + 1) % 6
+                role = (role + 1) % roles
+            }
+            // A gap too short for any of that still gets a shout.
+            if options.isEmpty {
+                let leader = order(at: time)[0]
+                let shouts = flatOut
+                    ? ["What a finish!", "Here they come!", "They're all out!", "To the wire!", "What a stretch drive!",
+                       "Listen to that crowd!", "Oh, this is tight!", "Hang on to your drinks!"]
+                    : ["What a race!", "Here we go!", "It's wide open!", "Anybody's race!", "Listen to that crowd!",
+                       "They're flying now!", "Oh, this is tight!", "Hang on to your drinks!"]
+                options = usable(shouts.map { (leader, $0) }, sameGoat: true, repeats: true)
             }
             guard !options.isEmpty else { return nil }
             let choice = pick(options)
@@ -446,14 +598,52 @@ enum RaceCallScript {
         filled.sort { $0.start < $1.start }
 
         // The finish is called the moment the winner hits the line, whatever else is going on.
+        // And it says how it was won: in a photo, in a runaway, from the front all the way or
+        // from the back of the field.
         let number = goats[winner].number
-        let finish = fresh([
-            "\(name(winner)) wins it! Number \(number), \(name(winner))!",
-            "And it's \(name(winner))! Number \(number) takes it!",
-            "\(name(winner)) gets there! Number \(number), \(name(winner)), wins it!",
-        ])
+        let atTheLine = timeline.distances(at: duration)
+        let runnerUp = goats.indices.filter { $0 != winner }.max { atTheLine[$0] < atTheLine[$1] } ?? winner
+        let lengths = (atTheLine[winner] - atTheLine[runnerUp]) / goatLength
+        let by = margin(lengths)
+        let led = orders[sample(5.0)...].allSatisfy { $0[0] == winner }
+        let place = halfOrder.firstIndex(of: winner) ?? 0
+        let finish: String
+        if lengths < 0.75, let by {
+            finish = fresh([
+                "\(name(winner)) gets there by \(by)! Number \(number), \(name(winner)), in a thriller!",
+                "It's \(name(winner)) by \(by)! Number \(number)! What a finish!",
+                "\(name(winner)) holds on by \(by)! Number \(number), \(name(winner)), wins it!",
+            ])
+        } else if led {
+            finish = fresh([
+                "\(name(winner)) wins it, wire to wire! Number \(number), never headed!",
+                "They never caught \(name(winner))! Number \(number) leads every step of the way!",
+            ])
+        } else if place >= max(3, goats.count / 2) {
+            finish = fresh([
+                "\(name(winner)) has done it, from the back of the pack! Number \(number), \(name(winner))!",
+                "From out of the clouds, it's \(name(winner))! Number \(number) wins it!",
+            ])
+        } else if lateOrder[0] != winner {
+            finish = fresh([
+                "\(name(winner)) gets up in the final strides! Number \(number), \(name(winner)), wins it!",
+                "\(name(winner)) snatches it on the line! Number \(number), \(name(winner))!",
+            ])
+        } else if lengths >= 2.5 {
+            finish = fresh([
+                "\(name(winner)) wins it in a runaway! Number \(number), \(name(winner)), by \(by ?? "daylight")!",
+                "\(name(winner)), all alone at the wire! Number \(number) wins for fun!",
+            ])
+        } else {
+            finish = fresh([
+                "\(name(winner)) wins it by \(by ?? "daylight")! Number \(number), \(name(winner))!",
+                "And it's \(name(winner))! Number \(number) takes it by \(by ?? "daylight")!",
+                "\(name(winner)) gets there! Number \(number), \(name(winner)), wins it!",
+            ])
+        }
         var lines = filled.enumerated().map { offset, entry in
-            RaceCallLine(id: offset, time: entry.start, kind: entry.wish.kind, goat: entry.wish.goat, text: entry.wish.text, seconds: spoken(entry.wish.text))
+            RaceCallLine(id: offset, time: entry.start, kind: entry.wish.kind, goat: entry.wish.goat, text: entry.wish.text,
+                         seconds: spoken(entry.wish.text), drama: drama(at: entry.start))
         }
         lines.append(RaceCallLine(id: lines.count, time: duration, kind: .finish, goat: winner, text: finish, seconds: spoken(finish)))
         return lines

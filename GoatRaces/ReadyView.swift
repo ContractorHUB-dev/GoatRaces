@@ -178,40 +178,81 @@ private struct GoatLineup: View {
     let room: PickRoom?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(goats) { goat in
-                VStack(spacing: 6) {
-                    ZStack {
-                        Circle()
-                            .fill(numbersHidden ? Color.white.opacity(0.16) : goat.color)
-                            .frame(width: 76, height: 76)
-                        Text(numbersHidden ? "?" : "\(goat.number)")
-                            .font(.system(size: 38, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                    }
-                    Text(goat.name)
-                        .font(.system(size: 25, weight: .bold, design: .rounded))
-                        .foregroundStyle(Theme.textPrimary.opacity(0.9))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .minimumScaleFactor(0.8)
-                        .frame(width: 208, height: 62, alignment: .top)
-                    Text(goat.tagline)
-                        .font(.system(size: 19, weight: .semibold, design: .rounded))
-                        .italic()
-                        .foregroundStyle(Theme.accentSoft)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .frame(width: 208, height: 46, alignment: .top)
-                    if let room {
-                        let backers = room.backers(of: goat.number)
-                        Text(backers == 0 ? " " : backers == 1 ? "1 pick" : "\(backers) picks")
-                            .font(.system(size: 19, weight: .bold, design: .rounded))
-                            .foregroundStyle(Theme.textMuted)
-                            .contentTransition(.numericText())
+        if goats.count > 8 {
+            // A bigger field goes in two rows, each goat's name beside its number.
+            let half = (goats.count + 1) / 2
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach([Array(goats.prefix(half)), Array(goats.dropFirst(half))], id: \.first?.id) { row in
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(row) { goat in
+                            HStack(alignment: .top, spacing: 12) {
+                                disc(goat, size: 62)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    name(goat, size: 22, lines: 2).multilineTextAlignment(.leading)
+                                    tagline(goat, size: 16, lines: 1)
+                                    picks(goat, size: 16)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(width: 280, alignment: .leading)
+                        }
                     }
                 }
             }
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(goats) { goat in
+                    VStack(spacing: 6) {
+                        disc(goat, size: 76)
+                        name(goat, size: 25, lines: 2)
+                            .multilineTextAlignment(.center)
+                            .frame(width: 208, height: 62, alignment: .top)
+                        tagline(goat, size: 19, lines: 2)
+                            .multilineTextAlignment(.center)
+                            .frame(width: 208, height: 46, alignment: .top)
+                        picks(goat, size: 19)
+                    }
+                }
+            }
+        }
+    }
+
+    private func disc(_ goat: Goat, size: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(numbersHidden ? Color.white.opacity(0.16) : goat.color)
+                .frame(width: size, height: size)
+            Text(numbersHidden ? "?" : "\(goat.number)")
+                .font(.system(size: size * (goat.number > 9 && !numbersHidden ? 0.42 : 0.5), weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+        }
+    }
+
+    private func name(_ goat: Goat, size: CGFloat, lines: Int) -> some View {
+        Text(goat.name)
+            .font(.system(size: size, weight: .bold, design: .rounded))
+            .foregroundStyle(Theme.textPrimary.opacity(0.9))
+            .lineLimit(lines)
+            .minimumScaleFactor(0.8)
+    }
+
+    private func tagline(_ goat: Goat, size: CGFloat, lines: Int) -> some View {
+        Text(goat.tagline)
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .italic()
+            .foregroundStyle(Theme.accentSoft)
+            .lineLimit(lines)
+            .minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder
+    private func picks(_ goat: Goat, size: CGFloat) -> some View {
+        if let room {
+            let backers = room.backers(of: goat.number)
+            Text(backers == 0 ? " " : backers == 1 ? "1 pick" : "\(backers) picks")
+                .font(.system(size: size, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.textMuted)
+                .contentTransition(.numericText())
         }
     }
 }

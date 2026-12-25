@@ -244,38 +244,39 @@ struct CastTests {
         let goats = Goat.lineup(using: &rng)
         var commentator = RaceCommentator()
         var order = Array(goats.indices)
-        var jake = 0
-        for _ in 0..<400 {
+        var rookie = 0
+        for _ in 0..<40_000 {
             order.shuffle(using: &rng)
             let line = commentator.next(order: order, goats: goats, using: &rng)
             #expect(goats.indices.contains(line.goat))
             #expect(!line.text.isEmpty)
             #expect(!line.text.contains("{"))
             if goats[line.goat].character.isRandoms { #expect(line.text.contains(goats[line.goat].name)) }
-            if goats[line.goat].character.id == "jake" { jake += 1 }
+            if goats[line.goat].character.id == "rookie" { rookie += 1 }
         }
-        // One goat in eight, but with heckle 3 he gets far more than an eighth of the abuse.
-        #expect(jake > 400 / 8)
+        // One goat in eight, but with heckle 3 he gets far more than an eighth of the abuse:
+        // about 6,000 of the 40,000 against a fair 5,000, and 5,500 is seven standard deviations from either.
+        #expect(rookie > 5_500)
     }
 
     @Test func winLineIsStableForARace() {
-        let goat = Goat(number: 3, name: "Dammit Jake", color: .red, character: GoatCharacter.seedCast[0])
+        let goat = Goat(number: 3, name: "Dammit Rookie", color: .red, character: GoatCharacter.seedCast[0])
         #expect(RaceCommentary.winLine(for: goat, seed: 42) == RaceCommentary.winLine(for: goat, seed: 42))
-        #expect(RaceCommentary.winLine(for: goat, seed: 7).contains("Jake"))
+        #expect(RaceCommentary.winLine(for: goat, seed: 7).contains("Rookie"))
     }
 
     @Test func renamingACharacterRenamesThemInTheirOwnLines() {
         var settings = RaceSettings()
-        settings.edit("jake") { $0.name = "Mike" }
+        settings.edit("rookie") { $0.name = "Mike" }
         settings = settings.sanitized()
         var rng = SystemRandomNumberGenerator()
         let lineup = Goat.lineup(settings: settings, using: &rng)
-        let goat = lineup.first { $0.character.id == "jake" }!
+        let goat = lineup.first { $0.character.id == "rookie" }!
         for moment in RaceCommentary.Moment.allCases {
             for line in RaceCommentary.lines(for: goat, moment) {
                 let spoken = RaceCommentary.fill(line, goat)
                 #expect(spoken.contains("Mike"))
-                #expect(!spoken.contains("Jake"))
+                #expect(!spoken.contains("Rookie"))
             }
         }
     }
@@ -341,7 +342,7 @@ struct RaceSettingsTests {
     @Test func nothingSavedMeansTheSeedCast() throws {
         let loaded = try JSONDecoder().decode(RaceSettings.self, from: Data("{}".utf8))
         #expect(loaded == RaceSettings())
-        #expect(loaded.cast.map(\.id) == ["jake", "brandon", "sydney", "kim", "sarah", "ashley"])
+        #expect(loaded.cast.map(\.id) == ["rookie", "boss", "surfer", "ladyship", "brainiac", "catlady"])
     }
 
     @Test func aCharacterCanBePostedWithOnlyAName() throws {
@@ -402,13 +403,13 @@ struct RaceSettingsTests {
 
         let store = SettingsStore(defaults: defaults)
         store.settings.prize = "Free nachos"
-        store.change("jake") {
+        store.change("rookie") {
             $0.odds = .cantWin
-            $0.names.append("Jake From Accounting")
+            $0.names.append("Rookie From Payroll")
         }
         let added = store.addCharacter()
         store.change(added ?? "") { $0.name = "Big Mike" }
-        store.removeCharacter("kim")
+        store.removeCharacter("ladyship")
         store.webEnabled = false
         #expect(store.accessCode.count == 6)
         let allDigits = store.accessCode.allSatisfy { $0.isNumber }
@@ -416,10 +417,10 @@ struct RaceSettingsTests {
 
         let reopened = SettingsStore(defaults: defaults)
         #expect(reopened.settings == store.settings)
-        #expect(reopened.settings.odds(for: "jake") == .cantWin)
-        #expect(reopened.settings.character("jake")?.names.last == "Jake From Accounting")
+        #expect(reopened.settings.odds(for: "rookie") == .cantWin)
+        #expect(reopened.settings.character("rookie")?.names.last == "Rookie From Payroll")
         #expect(reopened.settings.cast.last?.name == "Big Mike")
-        #expect(reopened.settings.character("kim") == nil)
+        #expect(reopened.settings.character("ladyship") == nil)
         #expect(reopened.accessCode == store.accessCode)
         #expect(reopened.webEnabled == false)
         #expect(reopened.settings.prizeHeadline == "Free nachos")
@@ -427,10 +428,10 @@ struct RaceSettingsTests {
 
     @Test func tiltingTheOddsDoesNotRedrawTheLineupButChangingTheCastDoes() {
         var tilted = RaceSettings()
-        tilted.edit("jake") { $0.odds = .alwaysWins }
+        tilted.edit("rookie") { $0.odds = .alwaysWins }
         #expect(tilted.lineupInputs == RaceSettings().lineupInputs)
         var renamed = RaceSettings()
-        renamed.edit("jake") { $0.names = ["Somebody Else"] }
+        renamed.edit("rookie") { $0.names = ["Somebody Else"] }
         #expect(renamed.lineupInputs != RaceSettings().lineupInputs)
     }
 }
@@ -453,26 +454,26 @@ struct RiggingTests {
 
     @Test func alwaysWinsPicksThatGoatAndCantWinNeverDoes() {
         var rng = SystemRandomNumberGenerator()
-        let sure = settings(["brandon": .alwaysWins])
-        let never = settings(["jake": .cantWin, GoatCharacter.randomsID: .cantWin])
+        let sure = settings(["boss": .alwaysWins])
+        let never = settings(["rookie": .cantWin, GoatCharacter.randomsID: .cantWin])
         #expect(Rigging.isActive(sure) && Rigging.isActive(never))
-        #expect(Rigging.note(for: never) == "rigged: Jake=cantWin, The randoms=cantWin")
+        #expect(Rigging.note(for: never) == "rigged: Rookie=cantWin, The randoms=cantWin")
         for _ in 0..<400 {
             let lineup = Goat.lineup(using: &rng)
-            #expect(Rigging.chooseWinner(in: lineup, settings: sure, using: &rng).map { lineup[$0].character.id } == "brandon")
+            #expect(Rigging.chooseWinner(in: lineup, settings: sure, using: &rng).map { lineup[$0].character.id } == "boss")
             let other = Rigging.chooseWinner(in: lineup, settings: never, using: &rng).map { lineup[$0].character.id }
-            #expect(other != nil && other != "jake" && other != GoatCharacter.randomsID)
+            #expect(other != nil && other != "rookie" && other != GoatCharacter.randomsID)
         }
     }
 
     @Test func aFavouriteWinsAboutThreeTimesAsOften() {
         var rng = SystemRandomNumberGenerator()
-        let tilted = settings(["jake": .favourite])
+        let tilted = settings(["rookie": .favourite])
         let lineup = Goat.lineup(using: &rng)
         let trials = 8000
         var wins = 0
         for _ in 0..<trials {
-            if let pick = Rigging.chooseWinner(in: lineup, settings: tilted, using: &rng), lineup[pick].character.id == "jake" { wins += 1 }
+            if let pick = Rigging.chooseWinner(in: lineup, settings: tilted, using: &rng), lineup[pick].character.id == "rookie" { wins += 1 }
         }
         // One goat at weight 3 among seven at weight 1: three in ten.
         let share = Double(wins) / Double(trials)
@@ -491,20 +492,20 @@ struct RiggingTests {
 
     @Test func everyTicketNumberStaysOneInEightWhenRigged() {
         var rng = SystemRandomNumberGenerator()
-        let rigged = settings(["jake": .alwaysWins])
+        let rigged = settings(["rookie": .alwaysWins])
         var lineup = Goat.lineup(using: &rng)
         let names = Set(lineup.map(\.name))
         var wins = [Int](repeating: 0, count: 8)
         for _ in 0..<8000 {
             lineup = Rigging.redeal(lineup, using: &rng)
             guard let pick = Rigging.chooseWinner(in: lineup, settings: rigged, using: &rng) else { continue }
-            #expect(lineup[pick].character.id == "jake")
+            #expect(lineup[pick].character.id == "rookie")
             wins[pick] += 1
         }
         #expect(lineup.map(\.number) == Array(1...8))
         #expect(Set(lineup.map(\.name)) == names)
         #expect(lineup.enumerated().allSatisfy { $0.element.color == Theme.goatColors[$0.offset] })
-        // Jake wins every time, yet each ticket number wins about 1000 of the 8000.
+        // The rookie wins every time, yet each ticket number wins about 1000 of the 8000.
         #expect(wins.allSatisfy { $0 > 800 && $0 < 1200 })
     }
 
@@ -628,6 +629,10 @@ struct SettingsAPITests {
             #expect(api.respond(to: request("PATCH", code: code, body: "{\"heckling\":false}"), from: "staff").status == 200)
             #expect(store.settings.heckling == false)
             #expect(store.settings.prize == "Free nachos")
+            #expect(store.settings.showDice == false)
+            #expect(api.respond(to: request("PATCH", code: code, body: "{\"showDice\":true}"), from: "staff").status == 200)
+            #expect(store.settings.showDice)
+            #expect(store.settings.heckling == false)
             #expect(store.settings.cast.count == 2)
 
             let before = store.settings
@@ -856,7 +861,7 @@ struct GameAPITests {
 
     @Test func withARigOnPhonesPickNumbersNotGoatsUntilTheOff() throws {
         try make { store, room, api in
-            store.change("jake") { $0.odds = .cantWin }
+            store.change("rookie") { $0.odds = .cantWin }
             let state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
             #expect(state["numbersHidden"] as? Bool == true)
             let goats = try #require(state["goats"] as? [[String: Any]])
@@ -1934,6 +1939,64 @@ struct RaceCallTests {
         #expect(roasts >= 20, "about one roast a race at the very least, got \(roasts) in 20")
     }
 
+    @Test func theCallBuildsFromTheOffToTheLine() {
+        var random = SystemRandomNumberGenerator()
+        var early: [Double] = [], late: [Double] = []
+        for race in races(30) {
+            let lineup = goats(&random)
+            let call = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: true, seed: race.result.seed)
+            // "And they're off!" is a shout; after it the caller only ever gets more worked up.
+            #expect(call.first?.drama == .driving)
+            for (line, next) in zip(call.dropFirst(), call.dropFirst(2)) {
+                #expect(line.drama <= next.drama, "\"\(next.text)\" is calmer than the line before it")
+            }
+            #expect(call.last?.drama == .climax)
+            #expect(call.dropLast().allSatisfy { $0.drama < .climax })
+            #expect(call.contains { $0.drama == .settled } && call.contains { $0.drama == .building })
+            let drive = call.dropFirst().dropLast().filter { $0.drama == .driving }
+            #expect(drive.count >= 3, "the stretch should have a few lines, got \(drive.map(\.text))")
+            // Down the stretch nobody tells a joke, and nobody talks about the back of the field.
+            #expect(!drive.contains { $0.kind == .roast })
+            #expect(!drive.contains { $0.text.contains("midfield") || $0.text.contains("trails the field") || $0.text.contains("dead last") })
+            early += call.filter { $0.drama == .settled && $0.kind == .filler }.map(\.seconds)
+            late += drive.filter { $0.kind == .filler }.map(\.seconds)
+            // The finish says the winner, the number, and something about how it was won.
+            let finish = call.last?.text ?? ""
+            #expect(finish.contains(lineup[race.result.winnerIndex].name))
+            #expect(finish.count <= 110, "\(finish) is a lot to shout on the line")
+        }
+        // The lines get shorter and come quicker.
+        let average = { (values: [Double]) in values.reduce(0, +) / Double(max(values.count, 1)) }
+        #expect(!late.isEmpty && average(late) < average(early) * 0.9, "stretch lines \(average(late)) s against \(average(early)) s early on")
+    }
+
+    @Test func theVoiceIsPushedHarderAsTheRaceGoesOn() throws {
+        for energy in RaceCallSettings.Energy.allCases {
+            let steps: [RaceCallLine.Drama] = [.settled, .building, .driving]
+            for (calmer, wilder) in zip(steps, steps.dropFirst()) {
+                #expect(energy.playback(calmer) < energy.playback(wilder))
+                #expect(energy.loudness(calmer) < energy.loudness(wilder))
+                #expect(energy.speechRate(calmer) < energy.speechRate(wilder))
+                #expect(energy.pitch(calmer) < energy.pitch(wilder))
+                let before = ElevenLabs.delivery(energy, drama: calmer), after = ElevenLabs.delivery(energy, drama: wilder)
+                #expect((before["stability"] as? Double ?? 0) > (after["stability"] as? Double ?? 0))
+                #expect((before["style"] as? Double ?? 0) < (after["style"] as? Double ?? 0))
+            }
+            // The finish is the loudest and highest line, with the winner's name given room.
+            #expect(energy.loudness(.climax) == 1 && energy.pitch(.climax) > energy.pitch(.driving))
+            #expect(energy.playback(.climax) < energy.playback(.driving))
+            #expect(energy.shouts(.climax) && !energy.shouts(.settled) && !energy.shouts(.building))
+            #expect(energy.playback(.settled) == energy.playback)
+            for drama in RaceCallLine.Drama.allCases {
+                let sent = ElevenLabs.delivery(energy, drama: drama)
+                #expect((0.1...1).contains(sent["stability"] as? Double ?? -1) && (0...1).contains(sent["style"] as? Double ?? -1))
+                #expect(sent["speed"] as? Double == energy.speed)
+                #expect((0.5...2).contains(energy.playback(drama)))
+            }
+        }
+        #expect(!RaceCallSettings.Energy.lively.shouts(.driving) && RaceCallSettings.Energy.hyped.shouts(.driving))
+    }
+
     @Test func theSameRaceGetsTheSameCall() {
         var random = SystemRandomNumberGenerator()
         let race = races(1)[0]
@@ -2015,7 +2078,7 @@ struct RaceCallTests {
 
     @Test func theEnergySettingMakesTheCallerQuickerAndMoreWorkedUp() throws {
         func sent(_ model: String, _ energy: RaceCallSettings.Energy, peak: Bool) throws -> (text: String, voice: [String: Any]) {
-            let request = ElevenLabs.speechRequest(text: "Down the stretch!", voice: "v1", model: model, key: "k", energy: energy, peak: peak)
+            let request = ElevenLabs.speechRequest(text: "Down the stretch!", voice: "v1", model: model, key: "k", energy: energy, drama: peak ? .driving : .settled)
             let body = try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
             return (body["text"] as? String ?? "", body["voice_settings"] as? [String: Any] ?? [:])
         }
@@ -2034,14 +2097,14 @@ struct RaceCallTests {
         }
         #expect(order.allSatisfy { (0.7...1.2).contains($0.speed) && !$0.label.isEmpty })
         // The newer models are told how to say it; the older one would read the direction out, so it is not sent one.
-        #expect(try sent("eleven_v4_turbo", .hyped, peak: true).text == "[excited] Down the stretch!")
+        #expect(try sent("eleven_v4_turbo", .hyped, peak: true).text == "[shouting] Down the stretch!")
+        #expect(try sent("eleven_v4_turbo", .lively, peak: true).text == "[excited] Down the stretch!")
         #expect(try sent("eleven_v4_turbo", .flatOut, peak: true).text == "[shouting] Down the stretch!")
         #expect(try sent("eleven_v4_turbo", .flatOut, peak: false).text == "[excited] Down the stretch!")
         #expect(try sent("eleven_flash_v2_5", .flatOut, peak: true).text == "Down the stretch!")
         // A different delivery is a different recording.
-        #expect(Set(order.map { ElevenLabs.style($0, peak: false) }).count == 3)
-        #expect(ElevenLabs.style(.flatOut, peak: true) != ElevenLabs.style(.flatOut, peak: false))
-        #expect(ElevenLabs.style(.hyped, peak: true) == ElevenLabs.style(.hyped, peak: false))
+        #expect(Set(order.map { ElevenLabs.style($0, drama: .settled) }).count == 3)
+        #expect(Set(RaceCallLine.Drama.allCases.map { ElevenLabs.style(.hyped, drama: $0) }).count == 4)
 
         // Old settings get the default; a made-up energy does not get in.
         let old = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"call":{"voice":"service"}}"#.utf8))
@@ -2066,10 +2129,11 @@ struct RaceCallTests {
                         }
                         talk += body.dropLast().reduce(0) { $0 + $1.seconds }
                         total += race.timeline.duration - 4
-                        // The running order may come round again in a long race, but never soon.
+                        // The running order may come round again in a long race, but never soon; down
+                        // the stretch a caller does say the same thing again, a few seconds apart.
                         for (index, line) in call.enumerated() {
                             if let earlier = call[..<index].last(where: { $0.text == line.text }) {
-                                #expect(line.kind == .filler && line.time - earlier.time >= 30, "\"\(line.text)\" again after \(Int(line.time - earlier.time))s")
+                                #expect(line.kind == .filler && line.time - earlier.time >= (line.drama == .driving ? 7 : 30), "\"\(line.text)\" again after \(Int(line.time - earlier.time))s")
                             }
                         }
                     }
@@ -2196,5 +2260,184 @@ struct RaceCallTests {
         #expect(!name.contains("Jake") && !name.contains("v1"))
         clips.removeAll()
         #expect(clips.count == 0)
+    }
+}
+
+struct DiceRollTests {
+    @Test func theDieOnScreenIsTheRollBeingRun() throws {
+        for seconds in [0, 30, 240] {
+            for seed in 1...30 {
+                var rng = SeededRNG(seed: UInt64(seed) &* 7919)
+                let result = RaceEngine(config: .standard).simulate(rng: &rng)
+                let timeline = RaceTimeline(result: result, courseLength: 240, seconds: seconds)
+                #expect(timeline.rollCount == result.firstPlaceRollIndex + 1)
+                #expect(abs(timeline.secondsPerRoll * Double(timeline.rollCount) - timeline.duration) < 0.0001)
+                // Nothing before the off or after the winner; in between every roll in turn, each once.
+                #expect(timeline.roll(at: -0.1) == nil)
+                #expect(timeline.roll(at: timeline.duration) == nil)
+                #expect(timeline.roll(at: 0) == 0)
+                #expect(timeline.roll(at: timeline.duration - 0.001) == result.firstPlaceRollIndex)
+                var seen: [Int] = []
+                var time = 0.0
+                while time < timeline.duration {
+                    let roll = try #require(timeline.roll(at: time))
+                    if seen.last != roll { seen.append(roll) }
+                    time += 0.1
+                }
+                #expect(seen == Array(0..<timeline.rollCount))
+                // The last roll shown is the winner's own number.
+                #expect(result.rolls[result.firstPlaceRollIndex].face == result.winnerNumber)
+                // While a roll is up, its goat is on the move.
+                let roll = timeline.rollCount / 2
+                let goat = result.rolls[roll].face - 1
+                let start = Double(roll) * timeline.secondsPerRoll
+                #expect(timeline.distance(of: goat, at: start + timeline.secondsPerRoll) > timeline.distance(of: goat, at: start))
+            }
+        }
+    }
+
+    @Test func theDiceAreHiddenUnlessTheHouseShowsThem() throws {
+        #expect(RaceSettings().showDice == false)
+        let old = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"heckling":false}"#.utf8))
+        #expect(old.showDice == false)
+        var settings = RaceSettings()
+        settings.showDice = true
+        #expect(settings.sanitized().showDice)
+        let kept = try JSONDecoder().decode(RaceSettings.self, from: JSONEncoder().encode(settings))
+        #expect(kept.showDice)
+    }
+}
+
+struct SeedCastTests {
+    @Test func theSeedCastIsNobodyReal() {
+        let settings = RaceSettings()
+        #expect(settings.cast.map(\.name) == ["Rookie", "Big Boss", "Surfer Dude", "Her Ladyship", "Brainiac", "Cat Lady"])
+        let everything = (settings.cast + [settings.randoms]).flatMap { [$0.name] + $0.names + $0.taglines + $0.lines.values.flatMap { $0 } }
+        for person in ["Jake", "Brandon", "Sydney", "Kim", "Sarah", "Ashley", "ContractorHUB", "Surf Shack"] {
+            #expect(!everything.contains { $0.contains(person) }, "\(person) is still in the seed")
+        }
+        for character in settings.cast {
+            #expect(character.names.count >= 9)
+            #expect(character.names.allSatisfy { $0.count <= RaceSettings.maxNameLength }, "\(character.name) has a name too long for the standings")
+            #expect(!character.taglines.isEmpty)
+            for moment in RaceCommentary.Moment.allCases {
+                let lines = character.lines[moment.rawValue] ?? []
+                #expect(lines.count >= 2, "\(character.name) needs lines for \(moment.rawValue)")
+                #expect(lines.allSatisfy { $0.contains("{who}") })
+            }
+        }
+        #expect(Set(settings.cast.flatMap(\.names)).count == settings.cast.flatMap(\.names).count)
+    }
+
+    @Test func aTVWithTheFirstCastIsMovedToTheSeedCastOnce() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // As saved by the first builds: the old team, one of them renamed, and one of the venue's own.
+        var old = RaceSettings()
+        old.cast = ["jake", "brandon", "sydney", "kim", "sarah", "ashley"].map { GoatCharacter(id: $0, name: $0.capitalized, names: ["\($0) goat"]) }
+        old.cast[3].name = "Monty"
+        old.cast.append(GoatCharacter(id: "mike", name: "Big Mike", names: ["Mike From Accounting"]))
+        old.prize = "Free nachos"
+        defaults.set(try JSONEncoder().encode(old), forKey: "raceSettings.v2")
+
+        let store = SettingsStore(defaults: defaults)
+        #expect(store.settings.cast.map(\.id) == GoatCharacter.seedCast.map(\.id) + ["mike"])
+        #expect(store.settings.cast.last?.names == ["Mike From Accounting"])
+        #expect(store.settings.prize == "Free nachos")
+
+        // Only once: a venue that loads the old team's profile afterwards keeps it.
+        store.settings.cast = old.cast
+        let reopened = SettingsStore(defaults: defaults)
+        #expect(reopened.settings.cast.map(\.id) == old.cast.map(\.id))
+
+        // A fresh install is simply the seed.
+        let fresh = "goat-tests-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: fresh)?.removePersistentDomain(forName: fresh) }
+        #expect(SettingsStore(defaults: UserDefaults(suiteName: fresh)!).settings.cast == GoatCharacter.seedCast)
+    }
+}
+
+struct FieldSizeTests {
+    private func settings(goats: Int) -> RaceSettings {
+        var settings = RaceSettings()
+        settings.rules.goats = goats
+        return settings.sanitized()
+    }
+
+    @Test func theHouseChoosesHowManyGoatsRunFromFourToTwelve() throws {
+        #expect(RaceSettings().rules.goats == 8)
+        #expect(settings(goats: 1).rules.goats == 4)
+        #expect(settings(goats: 40).rules.goats == 12)
+        #expect(HouseRules.goatChoices == Array(4...12))
+        #expect(Theme.goatColors.count == 12 && Theme.goatHex.count == 12)
+        #expect(Set(Theme.goatHex).count == 12)
+        let old = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"rules":{"raceSeconds":45}}"#.utf8))
+        #expect(old.rules.goats == 8)
+
+        var rng = SystemRandomNumberGenerator()
+        for count in HouseRules.goatChoices {
+            let lineup = Goat.lineup(settings: settings(goats: count), using: &rng)
+            #expect(lineup.count == count)
+            #expect(lineup.map(\.number) == Array(1...count))
+            #expect(Set(lineup.map(\.name)).count == count)
+            #expect(lineup.allSatisfy { !$0.tagline.isEmpty })
+            #expect(lineup.enumerated().allSatisfy { $0.element.color == Theme.goatColors[$0.offset] })
+            // The whole cast runs if there is room for it; in a small field some sit the race out.
+            #expect(lineup.filter { !$0.character.isRandoms }.count == min(count, RaceSettings().cast.count))
+        }
+    }
+
+    @Test func aRaceOfAnySizeIsRunCalledAndShownTheSameWay() throws {
+        for count in [4, 9, 12] {
+            var config = RaceConfig.standard
+            config.goatCount = count
+            var wins = Array(repeating: 0, count: count)
+            for seed in 1...240 {
+                var rng = SeededRNG(seed: UInt64(seed) &* 2_654_435_761)
+                let result = RaceEngine(config: config).simulate(rng: &rng)
+                wins[result.winnerIndex] += 1
+                #expect(result.rolls.allSatisfy { (1...count).contains($0.face) })
+                #expect(Set(result.finishOrder) == Set(0..<count))
+                guard seed <= 12 else { continue }
+                let timeline = RaceTimeline(result: result, courseLength: 240)
+                #expect(timeline.goatCount == count)
+                // The winner is on the line at the end and nobody else is; the die shown is the roll run.
+                let finish = timeline.distances(at: timeline.duration)
+                #expect(finish.indices.max { finish[$0] < finish[$1] } == result.winnerIndex)
+                #expect(timeline.roll(at: timeline.duration / 2).map { result.rolls[$0].face <= count } == true)
+                var random = SystemRandomNumberGenerator()
+                var house = RaceSettings()
+                house.rules.goats = count
+                let goats = Goat.lineup(settings: house, using: &random)
+                for pace in [1.0, 1.3] {
+                    let call = RaceCallScript.plan(timeline: timeline, goats: goats, winner: result.winnerIndex, heckling: true, seed: result.seed, pace: pace)
+                    #expect(call.first?.kind == .off && call.last?.kind == .finish)
+                    #expect(call.last?.text.contains("Number \(result.winnerNumber)") == true)
+                    #expect(call.allSatisfy { goats.indices.contains($0.goat) })
+                    for (line, next) in zip(call, call.dropFirst()) where next.kind != .finish {
+                        #expect(line.time + line.seconds <= next.time + 0.001)
+                    }
+                }
+            }
+            // Every number has its chance, whatever the size of the field.
+            #expect(wins.allSatisfy { $0 > 0 })
+            // A rigged race still ends with the chosen goat in front.
+            #expect(Rigging.race(config: config, winner: count - 1).winnerIndex == count - 1)
+        }
+    }
+
+    @Test func aPickOnANumberThatIsNoLongerRunningIsDropped() {
+        var rng = SystemRandomNumberGenerator()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("picks-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let room = PickRoom(file: file)
+        let first = String(format: "%032x", 1), second = String(format: "%032x", 2)
+        room.open(with: Goat.lineup(settings: settings(goats: 12), using: &rng))
+        #expect(room.pick(player: first, address: "10.0.0.1", number: 11, round: room.round) == nil)
+        #expect(room.pick(player: second, address: "10.0.0.2", number: 3, round: room.round) == nil)
+        #expect(room.backers(of: 11) == 1)
+        room.show(Goat.lineup(settings: settings(goats: 8), using: &rng))
+        #expect(room.picks == [second: 3])
     }
 }

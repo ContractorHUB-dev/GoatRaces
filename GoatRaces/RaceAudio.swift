@@ -25,8 +25,8 @@ final class RaceAudio: NSObject {
     }
     /// How long each arrived line really takes to say, at the speed it will be played.
     @ObservationIgnored private var lengths: [String: Double] = [:]
-    /// The lines the race builds to, which get the loudest delivery.
-    @ObservationIgnored private var peaks: Set<String> = []
+    /// How worked up the caller is for each line: the call builds from the off to the line.
+    @ObservationIgnored private var dramas: [String: RaceCallLine.Drama] = [:]
     @ObservationIgnored private var fetching: Task<Void, Never>?
     @ObservationIgnored private var loops: [String: AVAudioPlayer] = [:]
     @ObservationIgnored private var shots: [String: AVAudioPlayer] = [:]
@@ -53,7 +53,8 @@ final class RaceAudio: NSObject {
         lines = call.sorted { $0.time < $1.time }
         next = 0
         clips = [:]
-        peaks = Set(lines.filter(\.isPeak).map(\.text))
+        dramas = [:]
+        for line in lines { dramas[line.text] = max(line.drama, dramas[line.text] ?? .settled) }
         activateSession()
         guard settings.voice == .service else { return }
         // The first words and the finish matter most; then in the order they are needed.
@@ -86,9 +87,12 @@ final class RaceAudio: NSObject {
     func tick(elapsed: Double, progress: Double) -> RaceCallLine? {
         let speaking = Date() < voiceBusyUntil
         if settings.sounds {
-            // The crowd builds all the way down the course and ducks under the caller.
-            let swell = Float(0.10 + 0.34 * pow(min(max(progress, 0), 1), 1.5))
-            loops["crowd"]?.setVolume(master * swell * (speaking ? 0.6 : 1), fadeDuration: 0.25)
+            // The crowd builds all the way down the course, comes to its feet in the stretch, and
+            // ducks under the caller, who by then is shouting over it.
+            let run = min(max(progress, 0), 1)
+            let stretch = min(max((run - 0.74) / 0.2, 0), 1)
+            let swell = Float(0.10 + 0.30 * pow(run, 1.5) + 0.26 * stretch)
+            loops["crowd"]?.setVolume(master * swell * (speaking ? 0.6 + 0.15 * Float(stretch) : 1), fadeDuration: 0.25)
             loops["hooves"]?.setVolume(master * 0.2 * (speaking ? 0.7 : 1), fadeDuration: 0.25)
         }
         var started: RaceCallLine?
@@ -179,7 +183,7 @@ final class RaceAudio: NSObject {
             return nil
         case .service:
             do {
-                peaks = [line]
+                dramas = [line: .driving]
                 let audio = try await speech(for: line, voice: settings.voiceID)
                 clips[line] = audio
                 say(line, about: RaceCallScript.seconds(toSay: line))
@@ -219,9 +223,10 @@ final class RaceAudio: NSObject {
             if interrupting { synthesizer.stopSpeaking(at: .immediate) }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-            utterance.rate = settings.energy.speechRate
-            utterance.pitchMultiplier = 1.12
-            utterance.volume = master
+            let drama = dramas[text] ?? .settled
+            utterance.rate = settings.energy.speechRate(drama)
+            utterance.pitchMultiplier = settings.energy.pitch(drama)
+            utterance.volume = master * settings.energy.loudness(drama)
             synthesizer.speak(utterance)
             voiceBusyUntil = Date().addingTimeInterval(RaceCallScript.seconds(toSay: text, pace: settings.energy.pace))
         case .service:
@@ -231,10 +236,11 @@ final class RaceAudio: NSObject {
             }
             if interrupting { voice?.stop() }
             // Quicker than the service will record it, at the same pitch.
-            let rate = settings.energy.playback
+            let drama = dramas[text] ?? .settled
+            let rate = settings.energy.playback(drama)
             player.enableRate = true
             player.rate = rate
-            player.volume = master
+            player.volume = master * settings.energy.loudness(drama)
             player.play()
             voice = player
             voiceBusyUntil = Date().addingTimeInterval(player.duration / Double(rate) + 0.1)
@@ -274,7 +280,7 @@ final class RaceAudio: NSObject {
                 case .success(let audio):
                     clips[text] = audio
                     if let player = try? AVAudioPlayer(data: audio) {
-                        lengths[text] = player.duration / Double(settings.energy.playback) + 0.1
+                        lengths[text] = player.duration / Double(settings.energy.playback(dramas[text] ?? .settled)) + 0.1
                     }
                     lastProblem = nil
                 case .failure(let error):
@@ -291,11 +297,11 @@ final class RaceAudio: NSObject {
     private func speech(for text: String, voice: String) async throws -> Data {
         guard !voice.isEmpty else { throw VoiceError.noVoice }
         let energy = settings.energy
-        let peak = peaks.contains(text)
-        let style = ElevenLabs.style(energy, peak: peak)
+        let drama = dramas[text] ?? .settled
+        let style = ElevenLabs.style(energy, drama: drama)
         if let kept = VoiceClips.shared.cached(text, voice: voice, style: style) { return kept }
         guard let key = VoiceKey.read() else { throw VoiceError.noKey }
-        let audio = try await ElevenLabs(key: key).speech(text, voice: voice, energy: energy, peak: peak)
+        let audio = try await ElevenLabs(key: key).speech(text, voice: voice, energy: energy, drama: drama)
         VoiceClips.shared.keep(audio, for: text, voice: voice, style: style)
         return audio
     }

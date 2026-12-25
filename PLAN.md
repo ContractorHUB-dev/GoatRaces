@@ -204,7 +204,7 @@ one can be kept on the list. Leaving `prize` blank gives the standing prize. A r
 prize it started with (`PickRoom.prize`): changing it mid-race changes the next race, so the
 screen, the phones and the coupons of one race always agree.
 
-The cast is data, not code. Jake, Brandon, Sydney, Kim, Sarah and Ashley (and "the randoms" who
+The cast is data, not code. Rookie, Big Boss, Surfer Dude, Her Ladyship, Brainiac and Cat Lady (and "the randoms" who
 fill the other lanes) are only the seed a fresh install starts with (`GoatCharacter.seedCast`).
 Characters can be renamed, added (up to 16) and deleted, and each has its own goat names, taglines,
 lines for each moment of the race, costume, running style and how much it gets picked on. In a
@@ -294,6 +294,25 @@ of those lines is one of the cast's roasts. About 85% of a race is talk; the res
 between lines. Lines never overlap and the finish is always called on the line. Every line is
 also the caption on screen.
 
+The call is an arc, the way a big race is called (`RaceCallLine.Drama`):
+
+- **Settled**, to halfway: brisk and exact. The front of the field is run through in one breath,
+  with margins ("A leads by a length, B is second, C third, then D and E").
+- **Building**, from halfway: who is closing, whose lead is shrinking, who is launching a bid.
+- **Driving**, from the top of the stretch: short urgent lines, names said twice, a furlong
+  call, only the goats that can still win. No roasts and nothing about the back of the field.
+  A line may be said again after seven seconds, as a caller does.
+- **Climax**, the finish: the winner by name and number, and how it was won (in a thriller,
+  wire to wire, from the back of the pack, on the line, in a runaway).
+
+The delivery follows the same arc on top of the Energy setting. For ElevenLabs each step lowers
+stability and raises style, the stretch and the finish are sent as `[shouting]` (at Lively only
+the finish), and the TV plays stretch lines faster and everything before it a little quieter, so
+there is somewhere to go. The Apple TV's own voice rises in rate and pitch the same way. The
+crowd swells through the stretch. It is written in that tradition; it copies no caller's own
+lines, and the voice is whichever announcer voice the venue picks, never an imitation of a real
+person.
+
 At run time `RaceAudio.tick` keeps it tight whatever the voice's real speed: running-order and
 roast lines start up to two seconds early if the caller is free, and are skipped if they would
 run into a line about something happening (a new leader, the stretch, the finish). A two-minute
@@ -338,6 +357,35 @@ voice to the account has not been tried.
 Debug: `-printCall` prints a race's script to the console; `-settingsCaller` opens the page,
 `-callSample` says the sample line there and prints how it went, `-settingsVoices` opens the
 voice search (`-settingsVoicesDemo` with made-up voices).
+
+## The cast a fresh install starts with
+
+Six characters every bar has, nobody real: Rookie (picked on three times as often), Big Boss,
+Surfer Dude, Her Ladyship, Brainiac and Cat Lady, with their goat names, taglines and lines
+(`GoatCharacter.seedCast`, `GoatNames`, `RaceCommentary`). The app first shipped with the Boon
+Street team as its seed. A TV that still has any of that cast is moved to the new one the first
+time this build runs (`SettingsStore`, once, tracked by `settings.seedVersion`); characters the
+venue added itself are kept. The Boon Street team's cast and venue are kept as a profile,
+`docs/profiles/Boon-Street-Market.goatraces.json`, which the staff page loads with "Load a
+profile".
+
+## How many goats
+
+House rule `rules.goats`, 4 to 12, 8 by default (Back Office > House rules, and the staff page).
+The die has a side for each goat, so every number has the same chance whatever the field. The
+lineup, the course's lanes, the phones' picks and the caller all follow the count. Lanes nine to
+twelve have their own colours. Above eight the start screen shows the field in two rows, the
+running order takes a third row, and each camera moves towards the near side so the nearest lanes
+stay clear of the panels. Changing the count while the start screen is up deals a new field; a
+pick on a number that is no longer running is dropped.
+
+## Showing the dice
+
+House setting `showDice` (off by default; Back Office > The show, and the staff page). When on,
+the race screen shows the roll being run under the title: a die in the colour of the
+goat whose number came up, the roll's count, that goat's name, and the five rolls before it.
+`RaceTimeline.roll(at:)` says which roll that is: rolls are spread evenly over the race, and a
+roll is up while its goat covers that furlong. The winner's roll stays up at the finish.
 
 ## App icon and TestFlight
 

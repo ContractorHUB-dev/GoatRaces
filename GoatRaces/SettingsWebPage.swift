@@ -124,7 +124,7 @@ enum SettingsWebPage {
   </section>
   <section>
     <h2>The cast</h2>
-    <p class="note">Who the goats are send-ups of. Every character gets a goat in each race and the randoms fill the other lanes (with more than eight characters, eight are drawn per race). Tap anything with a ✕ to delete it.</p>
+    <p class="note">Who the goats are send-ups of. Every character gets a goat in each race and the randoms fill the other lanes (with more characters than goats in a race, they are drawn for each race). Tap anything with a ✕ to delete it.</p>
     <div id="cast"></div>
     <button class="quiet" id="addCharacter">Add a character</button>
   </section>
@@ -136,6 +136,8 @@ enum SettingsWebPage {
   <section>
     <h2>The show</h2>
     <div class="row"><label for="heckling">Heckling during the race</label><input id="heckling" type="checkbox"></div>
+    <div class="row"><label for="showDice">Show the dice rolls</label><input id="showDice" type="checkbox"></div>
+    <p class="note">Every race is decided by a die with a side for each goat: each roll moves that number's goat one furlong. Turn this on to show each roll on the race screen.</p>
     <div id="callerBox"></div>
     <div class="row"><label for="callSounds">Fanfare, bell, hooves and crowd</label><input id="callSounds" type="checkbox"></div>
     <p class="note" id="callerNote"></p>
@@ -144,7 +146,7 @@ enum SettingsWebPage {
     <h2>Picking goats</h2>
     <p class="note">Guests scan the code on the start screen and pick a goat. Winners get a coupon for the prize on their phone.</p>
     <div class="row"><label for="onePick">One pick per phone</label><input id="onePick" type="checkbox"></div>
-    <p class="note">Goes by network address, so nobody can back all eight goats from one phone. Turn it off if only one guest at a time is able to pick.</p>
+    <p class="note">Goes by network address, so nobody can back every goat from one phone. Turn it off if only one guest at a time is able to pick.</p>
     <div class="label">Wi-Fi name to show by the QR code</div>
     <input id="wifi" type="text" autocomplete="off" maxlength="32">
   </section>
@@ -384,6 +386,7 @@ enum SettingsWebPage {
     if (document.activeElement !== $('vPrivacy')) { $('vPrivacy').value = venue.privacyLink || ''; }
     box.append(choose('Who gets the prize', catalog.prizeCounts, rules.prizesPerRace, function (value) { rules.prizesPerRace = Number(value); save(); }));
     box.append(choose('Coupons are good for', catalog.couponHours, rules.couponHours, function (value) { rules.couponHours = Number(value); save(); }));
+    box.append(choose('Goats in a race', catalog.fields, rules.goats || 8, function (value) { rules.goats = Number(value); save(); }));
     box.append(choose('A race lasts', catalog.lengths, rules.raceSeconds || 0, function (value) { rules.raceSeconds = Number(value); save(); }));
     box.append(choose('Races start', catalog.schedules, rules.raceEveryMinutes, function (value) { rules.raceEveryMinutes = Number(value); save(); }));
     $('entryCodeBox').hidden = rules.entry !== 'code';
@@ -392,6 +395,7 @@ enum SettingsWebPage {
     $('onePick').checked = settings.onePickPerAddress !== false;
     if (document.activeElement !== $('wifi')) { $('wifi').value = settings.wifiName || ''; }
     $('heckling').checked = settings.heckling !== false;
+    $('showDice').checked = settings.showDice === true;
     var call = settings.call || (settings.call = {});
     $('callerBox').replaceChildren(
       choose('Who calls the race', catalog.callers, call.voice || 'service', function (value) { call.voice = value; save(); }),
@@ -403,7 +407,7 @@ enum SettingsWebPage {
         ? 'The caller is voiced by ElevenLabs' + (call.voiceName ? ' (' + call.voiceName + ')' : '') + '. To change the voice or the key, use the Back Office on the TV.'
         : 'The race caller needs an ElevenLabs API key, typed into the Back Office on the TV (The show, Race caller and sound). Until then the call shows as captions only.')
       : 'The caller describes the race as it happens, out loud and in captions.';
-    $('callerNote').textContent += ' Energy sets how fast and how worked up the call is.';
+    $('callerNote').textContent += ' Energy sets how fast and how worked up the call is; either way it builds from the off to a shouted finish.';
     $('prize').maxLength = catalog.limits.prize;
     $('prizeChips').replaceChildren.apply($('prizeChips'), catalog.prizes.map(function (prize) {
       var on = prize.toLowerCase() === catalog.prize.toLowerCase();
@@ -491,6 +495,7 @@ enum SettingsWebPage {
   };
 
   $('heckling').onchange = function () { settings.heckling = $('heckling').checked; save(); };
+  $('showDice').onchange = function () { settings.showDice = $('showDice').checked; save(); };
   $('callSounds').onchange = function () { (settings.call || (settings.call = {})).sounds = $('callSounds').checked; save(); };
   // A typed prize becomes the prize and goes on the saved list.
   function usePrize() {

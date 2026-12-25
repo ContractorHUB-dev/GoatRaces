@@ -137,11 +137,11 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
 | **Prize** | What the next race is for. Keep a list of prizes and tap to switch. |
 | **Guest sign-ups** | Whether guests must sign up, the list itself, your privacy policy link. See section 6. |
 | **Venue** | The bar's name, logo, colours, and how rough the jokes are (**Anything goes** or **Keep it clean**). |
-| **House rules** | Who can play, who gets the prize, how long coupons last, how long a race lasts, how races start. |
+| **House rules** | Who can play, who gets the prize, how long coupons last, how many goats run (4 to 12), how long a race lasts, how races start. |
 | **Rig the goats** | Make a character more or less likely to win. See the note below. |
 | **The cast** | The characters the goats are named after, and their one-liners. Add, edit or delete. |
 | **Scenery** | The eight buildings the goats run past. Change the kind of building and what its sign says. |
-| **The show** | Heckling during the race, on or off. Who calls the race, the sound effects, and the volume. |
+| **The show** | Heckling during the race, on or off. Whether the dice rolls are shown on the race screen. Who calls the race, the sound effects, and the volume. |
 | **Picking goats** | **One pick per phone**, on or off. |
 | **This venue's profile** | Save all settings as a file, or load a saved one. |
 
@@ -171,7 +171,7 @@ on screen as a caption.
 - The ElevenLabs caller needs an API key from the owner's ElevenLabs account. It is typed once
   on the TV: Back Office > **The show** > **Race caller and sound**. Choose **Hear a sample** to
   check it. Without a key the race still has captions and sound effects.
-- **Energy** sets how fast and excited the call is: Lively, Hyped or Flat out.
+- **Energy** sets how fast and excited the call is: Lively, Hyped or Flat out. Whatever you pick, the call builds like a big race: brisk early, tighter from halfway, shouting down the stretch, and one big call on the line that says how it was won.
 - If the caller sounds slow, it is the voice. On the same page choose **Find an announcer
   voice**: press a voice once to hear it, press it again to use it. It is added to the
   ElevenLabs account.

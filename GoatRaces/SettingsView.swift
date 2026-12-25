@@ -68,6 +68,10 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.navigationLink)
                     LabeledContent("Guests signed up", value: "\(GuestList.shared.contacts.count)")
+                    Picker("Goats in a race", selection: rule(\.goats)) {
+                        ForEach(HouseRules.goatChoices, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
                     Picker("A race lasts", selection: rule(\.raceSeconds)) {
                         ForEach(HouseRules.lengthChoices, id: \.self) { Text(HouseRules.lengthLabel($0)).tag($0) }
                     }
@@ -111,7 +115,7 @@ struct SettingsView: View {
                 } header: {
                     Text("The cast")
                 } footer: {
-                    Text("Every character gets a goat in each race; the randoms fill the other lanes. With more than eight characters, eight are drawn for each race.")
+                    Text("Every character gets a goat in each race; the randoms fill the other lanes. With more characters than goats in a race, they are drawn for each race.")
                 }
 
                 Section {
@@ -139,11 +143,12 @@ struct SettingsView: View {
                 } header: {
                     Text("Picking goats")
                 } footer: {
-                    Text("Guests scan the code on the start screen and pick a goat; winners get a coupon for the prize on their phone. \"One pick per phone\" goes by network address, so nobody can back all eight from one phone. Turn it off if only one guest at a time is able to pick.")
+                    Text("Guests scan the code on the start screen and pick a goat; winners get a coupon for the prize on their phone. \"One pick per phone\" goes by network address, so nobody can back every goat from one phone. Turn it off if only one guest at a time is able to pick.")
                 }
 
                 Section("The show") {
                     Toggle("Heckling during the race", isOn: $store.settings.heckling)
+                    Toggle("Show the dice rolls", isOn: $store.settings.showDice)
                     NavigationLink {
                         CallerView(store: store)
                     } label: {

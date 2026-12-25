@@ -19,7 +19,7 @@ final class AppCoordinator {
     var config: RaceConfig = .standard
     var raceStyle: RaceStyle = .scene3D
     /// Who is running under which number. Redrawn for every race; shown on the Ready screen first.
-    private(set) var lineup: [Goat] = Goat.lineup() {
+    private(set) var lineup: [Goat] = [] {
         didSet { room.show(lineup) }
     }
 
@@ -32,6 +32,7 @@ final class AppCoordinator {
         self.history = history
         self.settings = settings
         self.room = room
+        lineup = Goat.lineup(settings: settings.settings)   // this house's cast and field, not another store's
         room.open(with: lineup)
         scheduleNextRace()
     }
@@ -53,6 +54,7 @@ final class AppCoordinator {
 
     func startRace() {
         let current = settings.settings
+        config.goatCount = lineup.count   // the field on the Ready screen is the field that runs
         room.close(prize: current.prizeHeadline)   // picks are in, and the prize is fixed, before anything about this race is decided
         guard Rigging.isActive(current) else {
             var number: Int?
@@ -65,7 +67,7 @@ final class AppCoordinator {
             return
         }
         // Picks are on numbers, and numbers are dealt to the goats only now, so tilting a
-        // character never tilts anybody's pick: every number still wins one race in eight.
+        // character never tilts anybody's pick: every number still wins its fair share of races.
         var rng = SystemRandomNumberGenerator()
         lineup = Rigging.redeal(lineup, using: &rng)
         let winner = Rigging.chooseWinner(in: lineup, settings: current, using: &rng)
@@ -76,8 +78,9 @@ final class AppCoordinator {
     /// lineup from the new cast so the Ready screen shows it.
     func settingsChanged(from old: RaceSettings, to new: RaceSettings) {
         if old.rules.raceEveryMinutes != new.rules.raceEveryMinutes { scheduleNextRace() }
-        guard phase == .ready, old.lineupInputs != new.lineupInputs || old.venue.tone != new.venue.tone else { return }
-        lineup = Goat.lineup()
+        guard phase == .ready, old.lineupInputs != new.lineupInputs || old.venue.tone != new.venue.tone
+                || old.rules.goats != new.rules.goats else { return }
+        lineup = Goat.lineup(settings: new)
     }
 
     func raceFinishedAnimating(result: RaceResult) {
@@ -89,7 +92,7 @@ final class AppCoordinator {
     }
 
     func returnToReady() {
-        lineup = Goat.lineup(avoiding: lineup)
+        lineup = Goat.lineup(avoiding: lineup, settings: settings.settings)
         room.open(with: lineup)
         phase = .ready
         scheduleNextRace()

@@ -157,14 +157,14 @@ enum SceneTextures {
             inner.close()
             inner.fill()
             ctx.fillEllipse(in: disc.insetBy(dx: 15, dy: 15))
-            drawCentered("\(number)", in: disc.offsetBy(dx: 0, dy: -2), font: font(150), color: .white)
+            drawCentered("\(number)", in: disc.offsetBy(dx: 0, dy: -2), font: font(number > 9 ? 112 : 150), color: .white)
         }
     }
 
     /// White number for the side of the racing blanket.
     static func blanketNumber(_ number: Int) -> UIImage {
         image(width: 256, height: 256) { _, rect in
-            drawCentered("\(number)", in: rect, font: font(210), color: .white,
+            drawCentered("\(number)", in: rect, font: font(number > 9 ? 150 : 210), color: .white,
                          outline: UIColor.black.withAlphaComponent(0.55))
         }
     }
@@ -286,7 +286,7 @@ enum SceneTextures {
 
     // MARK: Costume
 
-    /// The sign taped to Jake.
+    /// The sign taped to the rookie.
     static func kickMeSign() -> UIImage {
         image(width: 340, height: 220) { ctx, rect in
             UIColor(red: 1.0, green: 0.99, blue: 0.93, alpha: 1).setFill()
@@ -300,7 +300,7 @@ enum SceneTextures {
         }
     }
 
-    /// Sarah's dashboard: one bar much taller than the rest.
+    /// The brainiac's dashboard: one bar much taller than the rest.
     static func laptopScreen() -> UIImage {
         image(width: 136, height: 92, opaque: true) { ctx, rect in
             UIColor(red: 0.07, green: 0.12, blue: 0.22, alpha: 1).setFill()

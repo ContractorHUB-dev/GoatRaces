@@ -45,7 +45,7 @@ struct GoatCharacter: Equatable, Identifiable {
     static let randomsID = "randoms"
 
     var id: String
-    /// Who they are, e.g. "Jake". `{who}` in their lines.
+    /// Who they are, e.g. "Rookie". `{who}` in their lines.
     var name: String
     /// The names their goat can run under. One is drawn per race.
     var names: [String] = []
@@ -102,24 +102,29 @@ extension GoatCharacter: Codable {
 // MARK: The seed
 
 extension GoatCharacter {
-    /// The cast a fresh install starts with: the Boon Street team. Their names, taglines and lines
-    /// are in `GoatNames` and `RaceCommentary`.
+    /// The cast a fresh install starts with: six characters every bar has, nobody real. Their
+    /// names, taglines and lines are in `GoatNames` and `RaceCommentary`. A venue makes the cast its
+    /// own in the Back Office, or loads a profile (the Boon Street team's is in `docs/profiles`).
     static let seedCast: [GoatCharacter] = {
         let people: [(id: String, name: String, costume: Costume, gait: Gait, heckle: Int)] = [
-            ("jake", "Jake", .trafficCone, .bumbling, 3),      // the manager; gets picked on, and loved
-            ("brandon", "Brandon", .crown, .prancing, 1),      // runs the place
-            ("sydney", "Sydney", .surfboard, .mellow, 1),      // keeps the Surf Shack running
-            ("kim", "Kim", .pearls, .prissy, 1),               // Brandon's mom; has notes
-            ("sarah", "Sarah", .laptop, .efficient, 1),        // the brains, and she knows it
-            ("ashley", "Ashley", .cats, .careful, 1),          // the vet, outnumbered by her cats
+            ("rookie", "Rookie", .trafficCone, .bumbling, 3),        // new here; gets picked on, and loved
+            ("boss", "Big Boss", .crown, .prancing, 1),              // runs the place, and says so
+            ("surfer", "Surfer Dude", .surfboard, .mellow, 1),       // in no hurry at all
+            ("ladyship", "Her Ladyship", .pearls, .prissy, 1),       // the regular with notes
+            ("brainiac", "Brainiac", .laptop, .efficient, 1),        // the brains, and she knows it
+            ("catlady", "Cat Lady", .cats, .careful, 1),             // outnumbered by her cats
         ]
         return people.enumerated().map { index, person in
             GoatCharacter(id: person.id, name: person.name, names: GoatNames.team[index],
                           taglines: GoatNames.taglines[person.id] ?? [],
-                          lines: RaceCommentary.seedLines(for: person.id, about: person.name),
+                          lines: RaceCommentary.seedLines(for: person.id),
                           costume: person.costume, gait: person.gait, heckle: person.heckle)
         }
     }()
+
+    /// The ids of the cast the app first shipped with (the Boon Street team). A TV that still has
+    /// them is moved to the seed cast once: see `SettingsStore`.
+    static let firstSeedIDs: Set<String> = ["jake", "brandon", "sydney", "kim", "sarah", "ashley"]
 
     static let seedRandoms = GoatCharacter(id: randomsID, name: "The randoms", names: GoatNames.wildcards,
                                            taglines: GoatNames.taglines[randomsID] ?? [],

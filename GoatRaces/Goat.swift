@@ -18,8 +18,9 @@ extension Goat {
         Goat(number: index + 1, name: pair.0, color: pair.1)
     }
 
-    /// A fresh lineup for one race: a goat for every member of the cast (eight of them at random if
-    /// there are more than eight), the remaining lanes filled with randoms, dealt onto the numbers
+    /// A fresh lineup for one race, as many goats as the house runs: a goat for every member of the
+    /// cast (drawn at random if there are more of them than lanes), the remaining lanes filled with
+    /// randoms, dealt onto the numbers
     /// at random. Names in `previous` are skipped where there are alternatives, so back-to-back
     /// races do not repeat themselves.
     static func lineup<R: RandomNumberGenerator>(avoiding previous: [Goat] = [], settings: RaceSettings = RaceSettings(),
@@ -39,7 +40,7 @@ extension Goat {
             return name
         }
 
-        let lanes = Theme.goatColors.count
+        let lanes = min(max(settings.rules.goats, HouseRules.goatChoices[0]), Theme.goatColors.count)
         // Only what the venue's tone allows is drawn from; nothing staff typed is thrown away.
         let tone = settings.venue.tone
         var randoms = settings.randoms.toned(tone).filled(from: GoatCharacter.seedRandoms.toned(tone)).filled(from: .plainSpoken)
@@ -69,9 +70,9 @@ extension Goat {
     }
 
     /// A lineup from the cast as staff have it set up in the Back Office.
-    static func lineup(avoiding previous: [Goat] = []) -> [Goat] {
+    static func lineup(avoiding previous: [Goat] = [], settings: RaceSettings? = nil) -> [Goat] {
         var rng = SystemRandomNumberGenerator()
-        return lineup(avoiding: previous, settings: SettingsStore.shared.settings, using: &rng)
+        return lineup(avoiding: previous, settings: settings ?? SettingsStore.shared.settings, using: &rng)
     }
 }
 
@@ -81,36 +82,36 @@ extension Goat {
 enum GoatNames {
     /// One pool per member of the seed cast, in the order of `GoatCharacter.seedCast`.
     static let team: [[String]] = [
-        // Jake — the manager; it is always, somehow, his fault
-        ["Blame It On Jake", "Jake Lost The Keys", "Jake's Mis-Steak", "Jake Forgot Again", "Where's Jake?",
-         "Jake Tried His Best", "Ask Jake (Don't)", "Jake's Wrong Order", "Jake Meant Well",
-         "Dammit Jake", "Jackass Jake", "Jake's Dumb Luck", "Jake Did What Now?"],
-        // Brandon — runs the place
-        ["Boss Man Brandon", "Brandon Said So", "Brandon's Big Idea", "The Brandfather", "Brandon Has A Plan",
-         "Ask Brandon", "Brandon's Meeting", "Brandon Approved It", "Brandon's Hot Air", "Big Shot Brandon"],
-        // Sydney — keeps the Surf Shack running
-        ["Surf Shack Syd", "Superhost Sydney", "Syd Hangs Ten", "Shack Attack Syd", "Sydney's 5 Stars",
-         "Late Checkout Syd", "Syd Left A Mint", "No Refunds Syd", "Cleaning Fee Syd"],
-        // Kim — Brandon's mom; has notes
-        ["Kim Sent It Back", "Mama Kim Has Notes", "Kim Wants A Manager", "Picky Kim", "Kim's Not Mad",
-         "Mama Kim Knows Best", "Kim Said Try Again", "Kim Will Wait", "Pain In The Kim", "One Star Kim"],
-        // Sarah — the brains behind ContractorHUB, and she knows it
-        ["Sarah Told You So", "Sarcastic Sarah", "ContractorHUB Sarah", "Sarah Fixed It", "Sarah's Spreadsheet",
-         "Sarah's Comeback", "Sarah Built An App", "Sarah Was Right", "Smartass Sarah", "Sarah Fixed Your Crap"],
-        // Ashley — Jake's wife, the vet, outnumbered by her cats
-        ["Dr. Ashley's Orders", "Ashley's Cat Army", "Cat Doc Ashley", "Ashley Adopted More", "One More Cat, Ashley",
-         "Ashley's Best Cat", "Ashley Married Jake", "Vet Bills Ashley", "Crazy Cat Ashley", "Ashley Neuters Jake"],
+        // Rookie: new here; it is always, somehow, his fault
+        ["Blame The Rookie", "Rookie Lost The Keys", "Rookie Mis-Steak", "Rookie Forgot Again", "Where's The Rookie?",
+         "Rookie Tried", "Don't Ask Rookie", "Rookie's Wrong Order", "Rookie Meant Well",
+         "Dammit Rookie", "Rookie Mistake", "Rookie's Dumb Luck", "Rookie Did What Now?"],
+        // Big Boss: runs the place
+        ["Boss Man", "Big Boss Said So", "Boss's Big Idea", "The Bossfather", "Boss Has A Plan",
+         "Ask The Boss", "Boss's Meeting", "Boss Approved It", "Boss's Hot Air", "Big Shot Boss"],
+        // Surfer Dude: in no hurry at all
+        ["Surf's Up Dude", "Hang Ten Dude", "Dawn Patrol Dude", "Wipeout Dude", "Gnarly Dude",
+         "Where's My Board?", "Shaka Brah", "Beach Bum Dude", "Totally Tubular"],
+        // Her Ladyship: the regular with notes
+        ["Sent It Back", "Ladyship Has Notes", "Wants A Manager", "Picky Ladyship", "Not Mad, Just Tired",
+         "Her Ladyship Knows", "Try Again, Chef", "Her Ladyship Waits", "Royal Pain", "One Star Ladyship"],
+        // Brainiac: the brains, and she knows it
+        ["Told You So", "Sarcastic Brainiac", "Well, Actually", "Brainiac Fixed It", "The Spreadsheet",
+         "Brainiac's Comeback", "Built An App", "Brainiac Was Right", "Smartass Brainiac", "Fixed Your Crap"],
+        // Cat Lady: outnumbered by her cats
+        ["Cat Lady's Orders", "Cat Lady's Army", "One More Cat", "Adopted Another", "Cat Lady's Best Cat",
+         "Crazy Cat Lady", "Cat Hair Everywhere", "Herding Cats", "Nine Lives", "Fur Real"],
     ]
 
     /// Shown under the name on the Ready screen. One is drawn per race.
     /// Keyed by seed character id.
     static let taglines: [String: [String]] = [
-        "jake": ["Lovable dumbass", "Manager. Allegedly.", "Tried his best. Sadly.", "Not the sharpest hoof", "Bless his heart"],
-        "brandon": ["The boss. Just ask him.", "Loves a damn meeting", "In charge, unfortunately", "Full of big ideas. Full of it."],
-        "sydney": ["Superhost with the most", "Married the boss. On purpose.", "Queen of the Surf Shack", "Charges a cleaning fee"],
-        "kim": ["Will send it back", "Has notes. So many notes.", "Brandon's mom. Behave.", "Impossible to please"],
-        "sarah": ["Smartest ass in the room", "Told you so", "Fixes everyone's crap", "The brains. Knows it."],
-        "ashley": ["Cat lady, DVM", "Married Jake. Pray for her.", "More cats than sense", "Will neuter you"],
+        "rookie": ["Lovable dumbass", "New here. Obviously.", "Tried his best. Sadly.", "Not the sharpest hoof", "Bless his heart"],
+        "boss": ["The boss. Just ask him.", "Loves a damn meeting", "In charge, unfortunately", "Full of big ideas. Full of it."],
+        "surfer": ["Here for the waves", "No shoes since June", "Chill to a fault", "Calls everyone dude"],
+        "ladyship": ["Will send it back", "Has notes. So many notes.", "Asked for the manager", "Impossible to please"],
+        "brainiac": ["Smartest ass in the room", "Told you so", "Fixes everyone's crap", "The brains. Knows it."],
+        "catlady": ["More cats than sense", "Cat hair on everything", "Will show you photos", "Smells faintly of tuna"],
         "randoms": ["Here for the free drinks", "No relation", "Total ringer", "Day drinker", "Tips like crap",
                     "Runs on fryer oil", "Still hungover", "Owes the bar money"],
     ]

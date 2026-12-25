@@ -495,6 +495,10 @@ final class RaceSceneController: NSObject, SCNSceneRendererDelegate {
                 previousTargetX = nil   // the aim point jumps with the cut; that is not the pack's speed
             }
 
+            // A field of more than eight is wider on the near side and has a taller running order
+            // under it: every shot moves that way, so the nearest lanes stay clear of the panels.
+            let wider = Float(max(0, config.goatCount - 8)) * RaceLayout.laneWidth / 2
+
             switch shot {
             case .wide:
                 // Three-quarter view from ahead of the pack. The pack fills about two thirds of the
@@ -502,27 +506,27 @@ final class RaceSceneController: NSObject, SCNSceneRendererDelegate {
                 // course so the buildings clear the header.
                 let yaw = 0.30 - 0.24 * finale
                 let pitch: Float = 0.22
-                let distance = min(max(span * cos(yaw) / (2 * tanHalfHorizontalFOV * 0.64), 20), 34)
-                look = simd_float3((left + right) / 2, 1.9, -1.5)
+                let distance = min(max(span * cos(yaw) / (2 * tanHalfHorizontalFOV * 0.64), 20), 34) + wider * 1.5
+                look = simd_float3((left + right) / 2, 1.9 - wider * 0.5, -1.5 + wider * 1.2)
                 position = look + distance * simd_float3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
                 smoothTime = 0.75
             case .trackside:
                 // Down low by the near rail, ahead of the leaders: they come at the camera, the
                 // stragglers strung out behind them.
-                look = simd_float3(max((leader + last) / 2, leader - 6), 2.3, -0.6)
-                position = simd_float3(leadEdge + 12, 1.5, 7.0)
+                look = simd_float3(max((leader + last) / 2, leader - 6), 2.3 - wider * 0.5, -0.6 + wider * 0.6)
+                position = simd_float3(leadEdge + 12, 1.5 + wider * 0.4, 7.0 + wider * 1.7)
                 smoothTime = 0.5
             case .chase:
                 // Behind and above the back of the field, looking down the course.
                 // Aimed below the track so the pack sits mid-screen, clear of the standings.
                 let back = max(last, leader - 20)
-                look = simd_float3(leader + 3, -3.0, -0.8)
-                position = simd_float3(back - 15, 8.6, 5.6)
+                look = simd_float3(leader + 3, -3.0 - wider * 1.2, -0.8 + wider * 0.5)
+                position = simd_float3(back - 15, 8.6 + wider * 0.6, 5.6 + wider)
                 smoothTime = 0.5
             case .overhead:
                 // High over the lanes, tipped a little from the beach side so the goats read as goats.
-                let height = min(max(span * 0.85, 20), 28)
-                look = simd_float3((left + right) / 2, 0, 1.1)
+                let height = min(max(span * 0.85, 20), 28) + wider * 2
+                look = simd_float3((left + right) / 2, 0, 1.1 + wider)
                 position = simd_float3(look.x - 1.0, height, 0.5 * height + 1.6)
                 smoothTime = 0.6
             case .leader:

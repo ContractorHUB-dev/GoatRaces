@@ -22,6 +22,8 @@ struct RaceView: View {
     @State private var countdown: Int?
     @State private var winnerIndex: Int?
     @State private var quip: Quip?
+    /// The roll of the die being run now, when the house shows its dice.
+    @State private var rollIndex: Int?
 
     /// One line of commentary about one goat.
     private struct Quip: Equatable {
@@ -55,6 +57,7 @@ struct RaceView: View {
                     scrims
                     VStack(spacing: 0) {
                         header
+                        dice
                         Spacer(minLength: 0)
                         commentary
                         standings
@@ -131,6 +134,22 @@ struct RaceView: View {
         .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
     }
 
+    /// The die, under the title, for houses that show their rolls.
+    private var dice: some View {
+        HStack {
+            if let rollIndex, result.rolls.indices.contains(rollIndex), goats.indices.contains(result.rolls[rollIndex].face - 1) {
+                DicePanel(roll: rollIndex + 1, goat: goats[result.rolls[rollIndex].face - 1],
+                          earlier: result.rolls[max(0, rollIndex - 5)..<rollIndex].reversed().compactMap {
+                              goats.indices.contains($0.face - 1) ? goats[$0.face - 1] : nil
+                          })
+                    .transition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 18)
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+    }
+
     private var raceClock: some View {
         VStack(alignment: .trailing, spacing: 2) {
             Text("RACE TIME")
@@ -177,12 +196,13 @@ struct RaceView: View {
 
     /// The running order, read left to right, top row first.
     private var standings: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 10) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: goats.count > 8 ? 7 : 10) {
             ForEach(Array(order.enumerated()), id: \.element) { place, index in
                 StandingChip(
                     place: place + 1,
                     goat: goats[index],
-                    gap: isRunning ? gaps[index] : nil
+                    gap: isRunning ? gaps[index] : nil,
+                    compact: goats.count > 8
                 )
             }
         }
@@ -289,6 +309,10 @@ struct RaceView: View {
                 // Half-length steps, so the figures are steady enough to read.
                 gaps = now.distances.map { ((front - $0) / Self.length * 2).rounded() / 2 }
                 progress = now.progress
+                if show.showDice {
+                    // The winner's roll stays up once it is home.
+                    rollIndex = finished ? result.firstPlaceRollIndex : scene.timeline.roll(at: now.elapsed)
+                }
             }
             clock = Int(now.elapsed)
 
@@ -385,6 +409,83 @@ private struct LeaderCallout: View {
 }
 
 /// A line of commentary, tagged with the goat it is about.
+/// The roll being run right now. Every race is decided by a die with a side for each goat: each
+/// roll moves that number's goat one furlong.
+private struct DicePanel: View {
+    /// Which roll of the race this is, counting from 1.
+    let roll: Int
+    let goat: Goat
+    /// The goats rolled just before, newest first.
+    let earlier: [Goat]
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Die(goat: goat)
+                .frame(width: 88, height: 98)
+                .id(roll)
+                .transition(.asymmetric(insertion: .scale(scale: 0.3).combined(with: .opacity), removal: .opacity))
+            VStack(alignment: .leading, spacing: 5) {
+                Text("ROLL \(roll)")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .tracking(4)
+                    .foregroundStyle(Theme.accentSoft)
+                    .monospacedDigit()
+                Text(goat.name)
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                HStack(spacing: 7) {
+                    ForEach(Array(earlier.enumerated()), id: \.offset) { offset, goat in
+                        Text("\(goat.number)")
+                            .font(.system(size: goat.number > 9 ? 14 : 17, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(goat.color, in: Circle())
+                            .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 1.5))
+                            .opacity(1 - 0.16 * Double(offset))
+                    }
+                }
+                .frame(height: 30, alignment: .leading)
+            }
+            .frame(width: 300, alignment: .leading)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 20)
+        .padding(.vertical, 10)
+        .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 22))
+        .animation(.spring(duration: 0.35, bounce: 0.45), value: roll)
+    }
+}
+
+/// The die, drawn as an eight-sided one seen face-on: six edges round the outside, one triangular face to the
+/// front, in the colour of the goat whose number came up.
+private struct Die: View {
+    let goat: Goat
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let top = CGPoint(x: w / 2, y: 0), bottom = CGPoint(x: w / 2, y: h)
+            let upperLeft = CGPoint(x: 0, y: h * 0.25), upperRight = CGPoint(x: w, y: h * 0.25)
+            let lowerLeft = CGPoint(x: 0, y: h * 0.75), lowerRight = CGPoint(x: w, y: h * 0.75)
+            let outline = Path { $0.addLines([top, upperRight, lowerRight, bottom, lowerLeft, upperLeft]); $0.closeSubpath() }
+            let face = Path { $0.addLines([top, lowerRight, lowerLeft]); $0.closeSubpath() }
+            ZStack {
+                outline.fill(goat.color)
+                outline.fill(.black.opacity(0.3))
+                face.fill(goat.color)
+                outline.stroke(.white, style: StrokeStyle(lineWidth: 3.5, lineJoin: .round))
+                face.stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+                Text("\(goat.number)")
+                    .font(.system(size: h * (goat.number > 9 ? 0.32 : 0.4), weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .position(x: w / 2, y: h * 0.53)
+            }
+        }
+    }
+}
+
 private struct QuipBanner: View {
     let goat: Goat
     let text: String
@@ -419,30 +520,32 @@ private struct StandingChip: View {
     let goat: Goat
     /// Lengths behind the leader; nil before the off.
     let gap: Double?
+    /// A field of more than eight takes a third row, so each row is a little shorter.
+    var compact = false
 
     var body: some View {
         HStack(spacing: 12) {
             Text(ordinal)
-                .font(.system(size: 26, weight: .black, design: .rounded))
+                .font(.system(size: compact ? 23 : 26, weight: .black, design: .rounded))
                 .foregroundStyle(isLeader ? Theme.accentSoft : Theme.textPrimary.opacity(0.8))
                 .frame(width: 58, alignment: .leading)
             ZStack {
                 Circle().fill(goat.color)
                 Circle().stroke(.white.opacity(isLeader ? 1 : 0.4), lineWidth: isLeader ? 4 : 2)
                 Text("\(goat.number)")
-                    .font(.system(size: 30, weight: .black, design: .rounded))
+                    .font(.system(size: compact ? (goat.number > 9 ? 22 : 26) : 30, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
             }
-            .frame(width: 52, height: 52)
+            .frame(width: compact ? 44 : 52, height: compact ? 44 : 52)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: compact ? 0 : 1) {
                 Text(goat.name)
-                    .font(.system(size: 25, weight: .bold, design: .rounded))
+                    .font(.system(size: compact ? 23 : 25, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(gapText)
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .font(.system(size: compact ? 17 : 19, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(isLeader ? Theme.accentSoft : Theme.textPrimary.opacity(0.75))
                     .lineLimit(1)
@@ -450,7 +553,7 @@ private struct StandingChip: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 6)
+        .padding(.vertical, compact ? 3 : 6)
         .frame(maxWidth: .infinity)
         .background(.black.opacity(isLeader ? 0.66 : 0.5), in: RoundedRectangle(cornerRadius: 18))
         .overlay(

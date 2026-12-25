@@ -1,0 +1,509 @@
+{
+  "call": {
+    "energy": "hyped",
+    "sounds": true,
+    "voice": "service",
+    "voiceID": "",
+    "voiceName": "",
+    "volume": 100
+  },
+  "cast": [
+    {
+      "costume": "trafficCone",
+      "gait": "bumbling",
+      "heckle": 3,
+      "id": "jake",
+      "lines": {
+        "fading": [
+          "{who} forgot which way the finish line is.",
+          "{who} tripped over his own ass. Again.",
+          "{who}'s falling back. He saw something shiny."
+        ],
+        "idle": [
+          "{who} locked his keys in the starting gate.",
+          "{who} just comped the whole track a round. By mistake.",
+          "{who} is running with his fly down.",
+          "{who} thinks this is the warm-up.",
+          "{who} couldn't find his ass with both hooves and a map.",
+          "Somebody taped a sign to {who}. He hasn't noticed.",
+          "{who}'s wearing a traffic cone. It's the smartest thing on him.",
+          "{who} wrote the schedule. That's why nobody's here.",
+          "{who} would like you to know he's trying his best.",
+          "Dammit, {who}."
+        ],
+        "leading": [
+          "{who}'s in the lead. Nobody tell him, he'll screw it up.",
+          "{who} leads! Even a blind goat finds the trough sometimes.",
+          "{who}'s out front. He thinks he's being chased.",
+          "{who} is winning. Check the track for a gas leak."
+        ],
+        "surging": [
+          "{who}'s moving up! Complete accident.",
+          "{who} just passed somebody. Check him for a head injury.",
+          "{who} is gaining. He thinks the bar's closing."
+        ],
+        "trailing": [
+          "{who}'s dead last and couldn't be prouder.",
+          "{who} stopped to ask a seagull for directions.",
+          "{who}'s in last. He's the manager, he's delegating the running.",
+          "{who}'s bringing up the rear. Somebody has to, and it's always {who}."
+        ],
+        "won": [
+          "{who} won. We checked twice. Then a third time.",
+          "{who} won. Nobody is more confused than {who}.",
+          "{who} won. Enjoy it, pal. It's not happening again."
+        ]
+      },
+      "name": "Jake",
+      "names": [
+        "Blame It On Jake",
+        "Jake Lost The Keys",
+        "Jake's Mis-Steak",
+        "Jake Forgot Again",
+        "Where's Jake?",
+        "Jake Tried His Best",
+        "Ask Jake (Don't)",
+        "Jake's Wrong Order",
+        "Jake Meant Well",
+        "Dammit Jake",
+        "Jackass Jake",
+        "Jake's Dumb Luck",
+        "Jake Did What Now?"
+      ],
+      "odds": "fair",
+      "taglines": [
+        "Lovable dumbass",
+        "Manager. Allegedly.",
+        "Tried his best. Sadly.",
+        "Not the sharpest hoof",
+        "Bless his heart"
+      ]
+    },
+    {
+      "costume": "crown",
+      "gait": "prancing",
+      "heckle": 1,
+      "id": "brandon",
+      "lines": {
+        "fading": [
+          "{who} stepped out to take a call. It was his mom.",
+          "{who}'s fading. Blame will be assigned at the next meeting.",
+          "{who} slowed down to tell someone how busy he is."
+        ],
+        "idle": [
+          "{who} is delegating his running.",
+          "{who} would like everyone to circle back.",
+          "{who}'s crown is a business expense.",
+          "{who} says this could've been an email.",
+          "{who} has a big idea. God help us all.",
+          "{who} signs the checks. Laugh at his jokes."
+        ],
+        "leading": [
+          "{who} leads. He'll be insufferable for a week.",
+          "{who}'s in front, per the memo he sent himself.",
+          "{who} leads. Yes, he saw. Yes, he'll bring it up."
+        ],
+        "surging": [
+          "{who} just scheduled a meeting with the lead pack.",
+          "{who}'s charging. Somebody mentioned labor cost.",
+          "{who}'s moving up. He smelled money."
+        ],
+        "trailing": [
+          "{who}'s last. He's calling it 'leading from behind.'",
+          "{who}'s in the back, micromanaging everyone's ass.",
+          "{who}'s in last. This will be Jake's fault by morning."
+        ],
+        "won": [
+          "{who} won. He will not shut up about it.",
+          "{who} won. The meeting about it is at 9.",
+          "{who} won. Of course the boss's goat won."
+        ]
+      },
+      "name": "Brandon",
+      "names": [
+        "Boss Man Brandon",
+        "Brandon Said So",
+        "Brandon's Big Idea",
+        "The Brandfather",
+        "Brandon Has A Plan",
+        "Ask Brandon",
+        "Brandon's Meeting",
+        "Brandon Approved It",
+        "Brandon's Hot Air",
+        "Big Shot Brandon"
+      ],
+      "odds": "fair",
+      "taglines": [
+        "The boss. Just ask him.",
+        "Loves a damn meeting",
+        "In charge, unfortunately",
+        "Full of big ideas. Full of it."
+      ]
+    },
+    {
+      "costume": "surfboard",
+      "gait": "mellow",
+      "heckle": 1,
+      "id": "sydney",
+      "lines": {
+        "fading": [
+          "{who} stopped to answer a one-star review.",
+          "{who} pulled over to fluff a pillow.",
+          "{who}'s fading. Somebody left sand in the bed."
+        ],
+        "idle": [
+          "{who} married the boss. She gets the good parking.",
+          "{who} left a mint on your lane.",
+          "{who}'s charging a cleaning fee for this race.",
+          "{who} brought a surfboard to a goat race.",
+          "{who} has seen what you people do to a rental.",
+          "{who} puts up with Brandon. Give her a medal."
+        ],
+        "leading": [
+          "{who} leads. Five stars, would kick ass again.",
+          "{who}'s out front. The Surf Shack runs itself. (It doesn't.)",
+          "{who} leads. Great location, close to the finish."
+        ],
+        "surging": [
+          "{who} caught a wave.",
+          "{who}'s flying. A guest just asked for more towels.",
+          "{who}'s moving up. Early check-in approved."
+        ],
+        "trailing": [
+          "{who}'s in last. Checkout's not 'til eleven, relax.",
+          "{who}'s hanging back. Somebody clogged the Surf Shack toilet.",
+          "{who}'s last. She'll make it up on the cleaning fee."
+        ],
+        "won": [
+          "{who} wins! Cleaning fee still applies.",
+          "{who} won. Superhost. Super goat. Super over it."
+        ]
+      },
+      "name": "Sydney",
+      "names": [
+        "Surf Shack Syd",
+        "Superhost Sydney",
+        "Syd Hangs Ten",
+        "Shack Attack Syd",
+        "Sydney's 5 Stars",
+        "Late Checkout Syd",
+        "Syd Left A Mint",
+        "No Refunds Syd",
+        "Cleaning Fee Syd"
+      ],
+      "odds": "fair",
+      "taglines": [
+        "Superhost with the most",
+        "Married the boss. On purpose.",
+        "Queen of the Surf Shack",
+        "Charges a cleaning fee"
+      ]
+    },
+    {
+      "costume": "pearls",
+      "gait": "prissy",
+      "heckle": 1,
+      "id": "kim",
+      "lines": {
+        "fading": [
+          "{who} stopped to complain about the sand. Too sandy.",
+          "{who}'s fading. Her lane was cold when it arrived.",
+          "{who} slowed down to correct a stranger."
+        ],
+        "idle": [
+          "{who} has notes.",
+          "{who} asked for the finish line on the side.",
+          "{who} wants to know who's in charge. It's her son. She's still asking.",
+          "{who} says the ocean is too loud.",
+          "{who}'s not mad. She's disappointed. And mad.",
+          "{who} raised Brandon. So that's her fault.",
+          "{who} would like a different lane. Not that one either."
+        ],
+        "leading": [
+          "{who} leads. She'd still like to speak to someone.",
+          "{who}'s in front. It's fine. She's had better.",
+          "{who} leads, and has several suggestions for the others."
+        ],
+        "surging": [
+          "{who}'s moving up. The goat ahead was in her way.",
+          "{who} sent third place back. She ordered first.",
+          "{who}'s charging. Somebody told her she couldn't."
+        ],
+        "trailing": [
+          "{who}'s in last and Jake is going to hear about it.",
+          "{who}'s last. She's sending the whole damn race back.",
+          "{who}'s in the back. This is not what she ordered."
+        ],
+        "won": [
+          "{who} won. Two stars. The service was slow.",
+          "{who} won. She'd like the trophy remade."
+        ]
+      },
+      "name": "Kim",
+      "names": [
+        "Kim Sent It Back",
+        "Mama Kim Has Notes",
+        "Kim Wants A Manager",
+        "Picky Kim",
+        "Kim's Not Mad",
+        "Mama Kim Knows Best",
+        "Kim Said Try Again",
+        "Kim Will Wait",
+        "Pain In The Kim",
+        "One Star Kim"
+      ],
+      "odds": "fair",
+      "taglines": [
+        "Will send it back",
+        "Has notes. So many notes.",
+        "Brandon's mom. Behave.",
+        "Impossible to please"
+      ]
+    },
+    {
+      "costume": "laptop",
+      "gait": "efficient",
+      "heckle": 1,
+      "id": "sarah",
+      "lines": {
+        "fading": [
+          "{who} stopped to fix Jake's mess. Again.",
+          "{who}'s fading. She's answering emails mid-gallop.",
+          "{who} slowed down to roll her eyes properly."
+        ],
+        "idle": [
+          "{who}'s running this race off a laptop.",
+          "{who} has a spreadsheet that says you're an idiot.",
+          "{who} built an app for this. You're welcome.",
+          "{who}'s smartass remark is still loading.",
+          "{who} is the brains here. It's not a high bar.",
+          "{who} could do your job. She has. It was easy."
+        ],
+        "leading": [
+          "{who} leads. She told you so. She'll tell you again.",
+          "{who}'s in front. Shocking no one, least of all {who}.",
+          "{who} leads. She'd explain how, but you wouldn't get it."
+        ],
+        "surging": [
+          "{who} found a bug in the goat ahead and exploited it.",
+          "{who}'s moving up. She automated her legs.",
+          "{who}'s gaining. Out of pure spite."
+        ],
+        "trailing": [
+          "{who}'s in last. She says it's a strategy. It's not.",
+          "{who}'s last. Somebody else's crap broke again.",
+          "{who}'s in the back, judging everyone's form."
+        ],
+        "won": [
+          "{who} won. There's already a dashboard about it.",
+          "{who} won. She called it. She always calls it."
+        ]
+      },
+      "name": "Sarah",
+      "names": [
+        "Sarah Told You So",
+        "Sarcastic Sarah",
+        "ContractorHUB Sarah",
+        "Sarah Fixed It",
+        "Sarah's Spreadsheet",
+        "Sarah's Comeback",
+        "Sarah Built An App",
+        "Sarah Was Right",
+        "Smartass Sarah",
+        "Sarah Fixed Your Crap"
+      ],
+      "odds": "fair",
+      "taglines": [
+        "Smartest ass in the room",
+        "Told you so",
+        "Fixes everyone's crap",
+        "The brains. Knows it."
+      ]
+    },
+    {
+      "costume": "cats",
+      "gait": "careful",
+      "heckle": 1,
+      "id": "ashley",
+      "lines": {
+        "fading": [
+          "{who} pulled over to neuter something.",
+          "{who}'s fading. A cat fell off. It's fine. It's used to it.",
+          "{who} slowed down. One cat's walking in circles again."
+        ],
+        "idle": [
+          "{who} married Jake. On purpose. She's a doctor.",
+          "{who}'s cats have more issues than the bar tab.",
+          "{who} treats dumb animals all day, then goes home to Jake.",
+          "One of {who}'s cats only walks in circles. It's still beating Jake.",
+          "{who} has cats. Plural. So very plural.",
+          "{who} can put a goat down. Remember that, Jake."
+        ],
+        "leading": [
+          "{who} leads. Her cats could not give less of a crap.",
+          "Dr. {who}'s in front. Somebody page Dr. {who}.",
+          "{who} leads. She's fast for someone carrying three cats."
+        ],
+        "surging": [
+          "{who}'s flying. It's somebody's pill time.",
+          "{who}'s moving up. The cats smell tuna.",
+          "{who}'s gaining. She's got a 4:30 neuter."
+        ],
+        "trailing": [
+          "{who}'s last. She stopped to adopt another cat.",
+          "{who}'s in the back. One of the cats is steering.",
+          "{who}'s in last. The cat on her head can't see either."
+        ],
+        "won": [
+          "{who} won. The cats peed on the trophy.",
+          "{who} won. Jake gets to hear about it forever."
+        ]
+      },
+      "name": "Ashley",
+      "names": [
+        "Dr. Ashley's Orders",
+        "Ashley's Cat Army",
+        "Cat Doc Ashley",
+        "Ashley Adopted More",
+        "One More Cat, Ashley",
+        "Ashley's Best Cat",
+        "Ashley Married Jake",
+        "Vet Bills Ashley",
+        "Crazy Cat Ashley",
+        "Ashley Neuters Jake"
+      ],
+      "odds": "fair",
+      "taglines": [
+        "Cat lady, DVM",
+        "Married Jake. Pray for her.",
+        "More cats than sense",
+        "Will neuter you"
+      ]
+    }
+  ],
+  "heckling": true,
+  "hiddenPlaces": [],
+  "onePickPerAddress": true,
+  "prize": "",
+  "prizes": [
+    "$10 Gift Card",
+    "Free Appetizer",
+    "Free Dessert",
+    "Free T-Shirt"
+  ],
+  "randoms": {
+    "costume": "none",
+    "gait": "plain",
+    "heckle": 1,
+    "id": "randoms",
+    "lines": {
+      "fading": [
+        "{name} stopped for a smoke break.",
+        "{name} is fading. Shouldn't have had the chowder.",
+        "{name} hit the wall. And then the bar."
+      ],
+      "idle": [
+        "{name} would like to split the check eight ways.",
+        "{name} is only here for the free bread.",
+        "{name} is running a tab.",
+        "{name} tips like crap.",
+        "{name} has been cut off twice tonight.",
+        "{name} swears this is the last one."
+      ],
+      "leading": [
+        "{name} leads! Drinks are still full price.",
+        "{name} is out front and getting cocky.",
+        "{name} leads. Somebody check that goat's ID."
+      ],
+      "surging": [
+        "{name} just smelled the fryer.",
+        "{name} is charging like the kitchen closes in five.",
+        "{name} is moving up. Somebody yelled 'free shots.'"
+      ],
+      "trailing": [
+        "{name} is saving it for last call.",
+        "{name} is in last. Hungover. Classic.",
+        "{name} is dead last and blaming the bartender."
+      ],
+      "won": [
+        "{name} wins! Tip your bartenders.",
+        "{name} wins. Next round's on nobody."
+      ]
+    },
+    "name": "The randoms",
+    "names": [
+      "86 The Calamari",
+      "Table 12's Ketchup",
+      "Last Call Larry",
+      "Side Of Ranch",
+      "Clam Cake Carl",
+      "Stuffie Stampede",
+      "Chowda Head",
+      "Low Tide Clyde",
+      "Hold The Onions",
+      "Walk-In Wanda",
+      "Double Shift Dave",
+      "Coffee Milk Kid",
+      "Point Judith Pete",
+      "Seawall Sally",
+      "Boon Street Bolt",
+      "Towers Trotter",
+      "Is The Fryer On?",
+      "Comped Appetizer",
+      "Corner Booth Bob",
+      "Split The Check",
+      "Hoof Hearted",
+      "Billy The Kid",
+      "Kidd Rock",
+      "Gruff Daddy",
+      "Sir Baa-rington",
+      "Bleaty McBleatface",
+      "Beer Goggles",
+      "Whiskey Business",
+      "Last Call Regret",
+      "Walk Of Shame",
+      "Piss Break",
+      "Blackout Betty",
+      "Hair Of The Goat",
+      "Drunk Uncle",
+      "Passed Out Pete",
+      "Puke And Rally",
+      "Bar Tab Bandit"
+    ],
+    "odds": "fair",
+    "taglines": [
+      "Here for the free drinks",
+      "No relation",
+      "Total ringer",
+      "Day drinker",
+      "Tips like crap",
+      "Runs on fryer oil",
+      "Still hungover",
+      "Owes the bar money"
+    ]
+  },
+  "rules": {
+    "couponHours": 720,
+    "entry": "phones",
+    "entryCode": "",
+    "prizesPerRace": 0,
+    "raceEveryMinutes": 0,
+    "raceSeconds": 0,
+    "signup": "required"
+  },
+  "showDice": false,
+  "venue": {
+    "accent": "#E86124",
+    "accentSoft": "#FFB847",
+    "buildings": {},
+    "event": "Goat Races",
+    "logo": "house",
+    "logoStamp": 0,
+    "name": "Boon Street Market",
+    "privacyLink": "",
+    "signs": {},
+    "tagline": "Food Hall & Bar · Narragansett, RI",
+    "tone": "anything"
+  },
+  "wifiName": ""
+}

@@ -498,6 +498,7 @@ final class SettingsAPI {
         let schedules: [Number]
         let spots: [SpotView]
         let lengths: [Number]
+        let fields: [Number]
         let callers: [Choice]
         let energies: [Choice]
         let volumes: [Number]
@@ -535,6 +536,7 @@ final class SettingsAPI {
                                     summary: Scenery.summary(of: spot, in: settings))
                 },
                 lengths: HouseRules.lengthChoices.map { Number(id: $0, name: HouseRules.lengthLabel($0)) },
+                fields: HouseRules.goatChoices.map { Number(id: $0, name: "\($0)") },
                 callers: RaceCallSettings.Voice.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 energies: RaceCallSettings.Energy.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 volumes: RaceCallSettings.volumes.map { Number(id: $0, name: "\($0)%") },

@@ -39,7 +39,8 @@ enum Theme {
     }
 
     /// `goatColors` for the phone page, in the same order.
-    static let goatHex = ["#E03838", "#ED8F2E", "#F2CC47", "#61B857", "#3885E0", "#9457D1", "#EB6BA8", "#94613D"]
+    static let goatHex = ["#E03838", "#ED8F2E", "#F2CC47", "#61B857", "#3885E0", "#9457D1", "#EB6BA8", "#94613D",
+                          "#21A6A1", "#243885", "#8F1F42", "#5C6978"]
 
     // MARK: Track (FlatRaceView)
     static let turf       = Color(red: 0.10, green: 0.26, blue: 0.18)
@@ -59,5 +60,10 @@ enum Theme {
         Color(red: 0.58, green: 0.34, blue: 0.82), // plum
         Color(red: 0.92, green: 0.42, blue: 0.66), // rhubarb
         Color(red: 0.58, green: 0.38, blue: 0.24), // walnut
+        // Lanes nine to twelve, for houses that run a bigger field.
+        Color(red: 0.13, green: 0.65, blue: 0.63), // seaglass
+        Color(red: 0.14, green: 0.22, blue: 0.52), // navy
+        Color(red: 0.56, green: 0.12, blue: 0.26), // beet
+        Color(red: 0.36, green: 0.41, blue: 0.47), // slate
     ]
 }

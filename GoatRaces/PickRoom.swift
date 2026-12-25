@@ -98,6 +98,8 @@ final class PickRoom {
     /// The lineup changed (new names, or numbers dealt at the off). Picks stay on their numbers.
     func show(_ goats: [Goat]) {
         self.goats = goats
+        // A smaller field than the one somebody picked from: a pick on a number that is gone is no pick.
+        if picks.values.contains(where: { $0 > goats.count }) { picks = picks.filter { $0.value <= goats.count } }
     }
 
     /// The race has started: no more picks, and what it is for no longer changes.

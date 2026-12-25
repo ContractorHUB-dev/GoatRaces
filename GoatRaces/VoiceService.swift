@@ -94,9 +94,11 @@ struct ElevenLabs {
 
     /// How the caller should sound: a wide emotional range, plenty of style, and as quick as the
     /// energy setting asks for.
-    static func delivery(_ energy: RaceCallSettings.Energy) -> [String: Any] {
-        ["stability": energy.stability, "similarity_boost": 0.75, "style": energy.style,
-         "use_speaker_boost": true, "speed": energy.speed]
+    /// Both are pushed further the later in the race the line comes.
+    static func delivery(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama = .settled) -> [String: Any] {
+        let lift = Double(drama.rawValue)
+        return ["stability": max(0.1, energy.stability - 0.05 * lift), "similarity_boost": 0.75,
+                "style": min(1, energy.style + 0.08 * lift), "use_speaker_boost": true, "speed": energy.speed]
     }
 
     /// The newer models act on a direction in square brackets; the older ones would read it out.
@@ -105,15 +107,14 @@ struct ElevenLabs {
     }
 
     /// What is sent to be spoken: the line, with a direction for the models that take one.
-    /// `peak` marks the off, the stretch and the finish.
-    static func script(_ text: String, model: String, energy: RaceCallSettings.Energy, peak: Bool) -> String {
+    static func script(_ text: String, model: String, energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama) -> String {
         guard takesDirection(model) else { return text }
-        return (peak && energy.shouts ? "[shouting] " : "[excited] ") + text
+        return (energy.shouts(drama) ? "[shouting] " : "[excited] ") + text
     }
 
     /// What tells one recording of a line from another made with a different delivery.
-    static func style(_ energy: RaceCallSettings.Energy, peak: Bool) -> String {
-        energy.rawValue + (peak && energy.shouts ? "!" : "")
+    static func style(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama) -> String {
+        energy.rawValue + String(repeating: "+", count: drama.rawValue) + (energy.shouts(drama) ? "!" : "")
     }
 
     let key: String
@@ -233,11 +234,11 @@ struct ElevenLabs {
     // MARK: Speech
 
     /// One line, spoken, as MP3.
-    func speech(_ text: String, voice: String, energy: RaceCallSettings.Energy = .hyped, peak: Bool = false) async throws -> Data {
+    func speech(_ text: String, voice: String, energy: RaceCallSettings.Energy = .hyped, drama: RaceCallLine.Drama = .settled) async throws -> Data {
         var refusal = VoiceError.refused("no model accepted the request")
         for (index, model) in Self.models.enumerated() {
             do {
-                return try await send(Self.speechRequest(text: text, voice: voice, model: model, key: key, energy: energy, peak: peak))
+                return try await send(Self.speechRequest(text: text, voice: voice, model: model, key: key, energy: energy, drama: drama))
             } catch VoiceError.refused(let why) where index < Self.models.count - 1 {
                 refusal = .refused(why)   // most likely this account cannot use that model: try the next
                 #if DEBUG
@@ -249,14 +250,14 @@ struct ElevenLabs {
     }
 
     static func speechRequest(text: String, voice: String, model: String, key: String,
-                              energy: RaceCallSettings.Energy = .hyped, peak: Bool = false) -> URLRequest {
+                              energy: RaceCallSettings.Energy = .hyped, drama: RaceCallLine.Drama = .settled) -> URLRequest {
         var request = URLRequest(url: URL(string: host + "/v1/text-to-speech/\(voice)?output_format=mp3_44100_128")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
         request.setValue(key, forHTTPHeaderField: "xi-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "text": script(text, model: model, energy: energy, peak: peak), "model_id": model, "voice_settings": delivery(energy),
+            "text": script(text, model: model, energy: energy, drama: drama), "model_id": model, "voice_settings": delivery(energy, drama: drama),
         ])
         return request
     }

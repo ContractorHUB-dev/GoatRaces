@@ -18,6 +18,10 @@ struct RaceTimeline {
     /// Distance from the start line to the finish line, in scene units.
     let courseLength: Double
     let goatCount: Int
+    /// How long each roll of the die gets on screen.
+    let secondsPerRoll: Double
+    /// How many rolls it took for the winner to finish.
+    let rollCount: Int
 
     private let furlongs: Double
     private let curves: [MonotoneCurve]
@@ -52,7 +56,8 @@ struct RaceTimeline {
 
         // One knot per advance: (time of that roll, furlongs completed). Rolls after the winner's
         // finish keep the same spacing, so the others are mid-stride when the race ends.
-        let secondsPerRoll = duration / Double(rollsToFinish)
+        secondsPerRoll = duration / Double(rollsToFinish)
+        rollCount = rollsToFinish
         var knots = Array(repeating: [(time: 0.0, value: 0.0)], count: goatCount)
         var previous = Array(repeating: 0, count: goatCount)
         for (index, roll) in result.rolls.enumerated() {
@@ -62,6 +67,14 @@ struct RaceTimeline {
             previous = roll.positionsAfter
         }
         curves = knots.map(MonotoneCurve.init)
+    }
+
+    /// Which roll of the die is being run `time` seconds into the race (an index into the
+    /// result's rolls): the one whose goat is covering its furlong just then. Nothing before the
+    /// off or once the winner is home.
+    func roll(at time: Double) -> Int? {
+        guard time >= 0, time < duration, rollCount > 0 else { return nil }
+        return min(Int(time / secondsPerRoll), rollCount - 1)
     }
 
     /// How far each goat's nose is from the start line, `time` seconds into the race.

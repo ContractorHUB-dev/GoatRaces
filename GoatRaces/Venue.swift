@@ -208,6 +208,9 @@ struct HouseRules: Codable, Equatable {
     static let couponHourChoices = [12, 24, 168, 720]
     static let scheduleChoices = [0, 2, 3, 5, 10, 15, 30]
     static let lengthChoices = [30, 45, 0, 120, 180]
+    /// How many goats a race can have. The die has a side for each.
+    static let goatChoices = Array(4...12)
+    static let standardGoats = 8
 
     /// Whether a guest gives the venue a way to reach them before picking a goat.
     enum Signup: String, Codable, CaseIterable, Identifiable {
@@ -239,6 +242,8 @@ struct HouseRules: Codable, Equatable {
     /// About how long a race runs on screen, in seconds. 0: the standard 60 to 90, by how the dice
     /// fell. The dice decide the race either way; this only sets how fast it is shown.
     var raceSeconds = 0
+    /// How many goats run in a race.
+    var goats = HouseRules.standardGoats
 
     init() {}
 
@@ -250,6 +255,7 @@ struct HouseRules: Codable, Equatable {
         couponHours = try c.decodeIfPresent(Int.self, forKey: .couponHours) ?? 720
         raceEveryMinutes = try c.decodeIfPresent(Int.self, forKey: .raceEveryMinutes) ?? 0
         raceSeconds = try c.decodeIfPresent(Int.self, forKey: .raceSeconds) ?? 0
+        goats = try c.decodeIfPresent(Int.self, forKey: .goats) ?? HouseRules.standardGoats
         signup = try c.decodeIfPresent(Signup.self, forKey: .signup) ?? .required
     }
 
@@ -265,6 +271,7 @@ struct HouseRules: Codable, Equatable {
         clean.couponHours = min(max(couponHours, 1), 24 * 90)
         clean.raceEveryMinutes = min(max(raceEveryMinutes, 0), 120)
         clean.raceSeconds = raceSeconds <= 0 ? 0 : min(max(raceSeconds, RaceTimeline.shortest), RaceTimeline.longest)
+        clean.goats = min(max(goats, Self.goatChoices[0]), Self.goatChoices[Self.goatChoices.count - 1])
         return clean
     }
 
