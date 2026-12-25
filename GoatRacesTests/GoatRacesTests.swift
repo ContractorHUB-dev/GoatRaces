@@ -1,3 +1,5 @@
+import Foundation
+import UIKit
 import Testing
 @testable import GoatRaces
 
@@ -99,5 +101,1751 @@ struct RaceEngineTests {
 
         #expect(result.finishOrder.count == 3)
         #expect(Set(result.finishOrder) == Set(0..<3))
+    }
+}
+
+/// The continuous race shown on screen must never contradict the dice.
+struct RaceTimelineTests {
+
+    private func timelines() -> [(RaceResult, RaceTimeline)] {
+        (1...40).map { seed in
+            var rng = SeededRNG(seed: UInt64(seed) &* 7919)
+            let result = RaceEngine(config: .standard).simulate(rng: &rng)
+            return (result, RaceTimeline(result: result, courseLength: 240))
+        }
+    }
+
+    @Test func raceLastsBetweenSixtyAndNinetySeconds() {
+        for (_, timeline) in timelines() {
+            #expect(timeline.duration >= 60)
+            #expect(timeline.duration <= 90)
+        }
+    }
+
+    @Test func winnerIsExactlyOnTheLineAtTheFinishAndAloneThere() {
+        for (result, timeline) in timelines() {
+            let atFinish = timeline.distances(at: timeline.duration)
+            #expect(abs(atFinish[result.winnerIndex] - 240) < 1e-6)
+            for goat in atFinish.indices where goat != result.winnerIndex {
+                #expect(atFinish[goat] < 240)
+            }
+        }
+    }
+
+    @Test func nobodyCrossesEarlyAndNobodyRunsBackwards() {
+        for (_, timeline) in timelines() {
+            var previous = timeline.distances(at: 0)
+            #expect(previous.allSatisfy { $0 == 0 })
+            var time = 0.05
+            while time < timeline.duration + 6 {
+                let now = timeline.distances(at: time)
+                for goat in now.indices {
+                    #expect(now[goat] >= previous[goat] - 1e-9)
+                    if time < timeline.duration { #expect(now[goat] < 240) }
+                }
+                previous = now
+                time += 0.05
+            }
+        }
+    }
+
+    @Test func everyGoatKeepsRunningDuringTheRace() {
+        // Slowest moment of any goat, once the field is up to speed: still clearly moving forward.
+        for (_, timeline) in timelines() {
+            var time = 4.0
+            while time < timeline.duration - 0.1 {
+                let a = timeline.distances(at: time)
+                let b = timeline.distances(at: time + 0.1)
+                for goat in a.indices {
+                    #expect((b[goat] - a[goat]) / 0.1 > 1.0)
+                }
+                time += 0.5
+            }
+        }
+    }
+
+    @Test func monotoneCurveHitsItsKnotsWithoutOvershoot() {
+        let curve = MonotoneCurve([(0, 0), (2, 1), (2.5, 2), (9, 3)])
+        #expect(curve.value(at: -1) == 0)
+        #expect(abs(curve.value(at: 2) - 1) < 1e-12)
+        #expect(abs(curve.value(at: 2.5) - 2) < 1e-12)
+        #expect(curve.value(at: 20) == 3)
+        var last = 0.0
+        var time = 0.0
+        while time <= 9 {
+            let value = curve.value(at: time)
+            #expect(value >= last - 1e-12)
+            #expect(value <= 3)
+            last = value
+            time += 0.01
+        }
+    }
+}
+
+struct GoatLineupTests {
+
+    @Test func lineupHasEightDistinctNamesWithOneFromEveryTeamPool() {
+        var rng = SystemRandomNumberGenerator()
+        var previous: [Goat] = []
+        for _ in 0..<300 {
+            let lineup = Goat.lineup(avoiding: previous, using: &rng)
+            #expect(lineup.map(\.number) == Array(1...8))
+            #expect(Set(lineup.map(\.name)).count == 8)
+            for pool in GoatNames.team {
+                #expect(lineup.filter { pool.contains($0.name) }.count == 1)
+            }
+            // Back-to-back races never share a name.
+            #expect(Set(lineup.map(\.name)).isDisjoint(with: previous.map(\.name)))
+            previous = lineup
+        }
+    }
+
+    @Test func namesAreUniqueAcrossPoolsAndShortEnoughToDisplay() {
+        let all = GoatNames.team.flatMap { $0 } + GoatNames.wildcards
+        #expect(Set(all).count == all.count)
+        #expect(all.allSatisfy { $0.count <= 21 })
+    }
+}
+
+struct CastTests {
+
+    @Test func everySeedCharacterHasSomethingToSayAtEveryMoment() {
+        for character in RaceSettings().everyone {
+            #expect(!character.names.isEmpty)
+            #expect(!character.taglines.isEmpty)
+            for moment in RaceCommentary.Moment.allCases {
+                let lines = character.lines[moment.rawValue] ?? []
+                #expect(!lines.isEmpty)
+                #expect(lines.allSatisfy { $0.count <= RaceSettings.maxLineLength })
+            }
+        }
+    }
+
+    @Test func theSeedIsAlreadyCleanSoEditingOneThingChangesNothingElse() {
+        #expect(RaceSettings().sanitized() == RaceSettings())
+    }
+
+    @Test func lineupGivesEveryCastMemberAGoatAndFillsTheRestWithRandoms() {
+        var rng = SystemRandomNumberGenerator()
+        let settings = RaceSettings()
+        let lineup = Goat.lineup(settings: settings, using: &rng)
+        for character in settings.cast {
+            let goat = lineup.first { character.names.contains($0.name) }
+            #expect(goat?.character.id == character.id)
+            #expect(goat?.character.costume == character.costume)
+        }
+        #expect(lineup.filter { $0.character.isRandoms }.count == 8 - settings.cast.count)
+        #expect(lineup.allSatisfy { !$0.tagline.isEmpty })
+        #expect(Set(lineup.map(\.tagline)).count == lineup.count)
+    }
+
+    @Test func commentatorAlwaysHasALineAndPicksOnWhoeverIsSetToBePickedOn() {
+        var rng = SystemRandomNumberGenerator()
+        let goats = Goat.lineup(using: &rng)
+        var commentator = RaceCommentator()
+        var order = Array(goats.indices)
+        var jake = 0
+        for _ in 0..<400 {
+            order.shuffle(using: &rng)
+            let line = commentator.next(order: order, goats: goats, using: &rng)
+            #expect(goats.indices.contains(line.goat))
+            #expect(!line.text.isEmpty)
+            #expect(!line.text.contains("{"))
+            if goats[line.goat].character.isRandoms { #expect(line.text.contains(goats[line.goat].name)) }
+            if goats[line.goat].character.id == "jake" { jake += 1 }
+        }
+        // One goat in eight, but with heckle 3 he gets far more than an eighth of the abuse.
+        #expect(jake > 400 / 8)
+    }
+
+    @Test func winLineIsStableForARace() {
+        let goat = Goat(number: 3, name: "Dammit Jake", color: .red, character: GoatCharacter.seedCast[0])
+        #expect(RaceCommentary.winLine(for: goat, seed: 42) == RaceCommentary.winLine(for: goat, seed: 42))
+        #expect(RaceCommentary.winLine(for: goat, seed: 7).contains("Jake"))
+    }
+
+    @Test func renamingACharacterRenamesThemInTheirOwnLines() {
+        var settings = RaceSettings()
+        settings.edit("jake") { $0.name = "Mike" }
+        settings = settings.sanitized()
+        var rng = SystemRandomNumberGenerator()
+        let lineup = Goat.lineup(settings: settings, using: &rng)
+        let goat = lineup.first { $0.character.id == "jake" }!
+        for moment in RaceCommentary.Moment.allCases {
+            for line in RaceCommentary.lines(for: goat, moment) {
+                let spoken = RaceCommentary.fill(line, goat)
+                #expect(spoken.contains("Mike"))
+                #expect(!spoken.contains("Jake"))
+            }
+        }
+    }
+
+    @Test func aNewCharacterRunsUnderTheirOwnNameAndBorrowsTheRandomsLines() {
+        var settings = RaceSettings()
+        settings.cast.append(GoatCharacter(id: "", name: "Big Mike", costume: .crown, gait: .prancing))
+        settings = settings.sanitized()
+        let added = settings.cast.last!
+        #expect(!added.id.isEmpty)
+        #expect(settings.cast.count == 7)
+
+        var rng = SystemRandomNumberGenerator()
+        for _ in 0..<30 {
+            let lineup = Goat.lineup(settings: settings, using: &rng)
+            let goat = lineup.first { $0.character.id == added.id }
+            #expect(goat?.name == "Big Mike")
+            #expect(lineup.filter { $0.character.isRandoms }.count == 1)
+            guard let goat else { continue }
+            for moment in RaceCommentary.Moment.allCases {
+                let lines = RaceCommentary.lines(for: goat, moment)
+                #expect(!lines.isEmpty)
+                #expect(lines.allSatisfy { RaceCommentary.fill($0, goat).contains("Big Mike") })
+            }
+        }
+    }
+
+    @Test func anyCastSizeStillFieldsEightDistinctGoats() {
+        var rng = SystemRandomNumberGenerator()
+        // Nobody at all: eight randoms.
+        var empty = RaceSettings()
+        empty.cast = []
+        #expect(Goat.lineup(settings: empty, using: &rng).allSatisfy { $0.character.isRandoms })
+
+        // Twelve characters, most with no goat names, and the randoms' names all deleted.
+        var crowd = RaceSettings()
+        crowd.cast += (1...6).map { GoatCharacter(id: "", name: "Extra \($0)") }
+        crowd.randoms.names = []
+        crowd = crowd.sanitized()
+        #expect(crowd.cast.count == 12)
+        #expect(Set(crowd.cast.map(\.id)).count == 12)
+        var seen: Set<String> = []
+        for _ in 0..<200 {
+            let lineup = Goat.lineup(settings: crowd, using: &rng)
+            #expect(lineup.map(\.number) == Array(1...8))
+            #expect(Set(lineup.map(\.name)).count == 8)
+            #expect(Set(lineup.map(\.character.id)).count == 8)
+            seen.formUnion(lineup.map(\.character.id))
+        }
+        #expect(seen.count == 12)   // everyone gets a turn
+
+        // A tiny cast with too few random names borrows the seed's.
+        var tiny = RaceSettings()
+        tiny.cast = [GoatCharacter(id: "solo", name: "Solo")]
+        tiny.randoms.names = ["Only One"]
+        let lineup = Goat.lineup(settings: tiny.sanitized(), using: &rng)
+        #expect(Set(lineup.map(\.name)).count == 8)
+    }
+}
+
+struct RaceSettingsTests {
+
+    @Test func nothingSavedMeansTheSeedCast() throws {
+        let loaded = try JSONDecoder().decode(RaceSettings.self, from: Data("{}".utf8))
+        #expect(loaded == RaceSettings())
+        #expect(loaded.cast.map(\.id) == ["jake", "brandon", "sydney", "kim", "sarah", "ashley"])
+    }
+
+    @Test func aCharacterCanBePostedWithOnlyAName() throws {
+        let loaded = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"cast":[{"name":"Mike"}]}"#.utf8)).sanitized()
+        #expect(loaded.cast.count == 1)
+        #expect(loaded.cast[0].name == "Mike")
+        #expect(!loaded.cast[0].id.isEmpty)
+        #expect(loaded.cast[0].odds == .fair)
+        #expect(loaded.randoms == GoatCharacter.seedRandoms)
+    }
+
+    @Test func sanitizingKeepsOnlyWhatTheAppCanShow() {
+        var raw = RaceSettings()
+        raw.cast = [
+            GoatCharacter(id: "Mike!!", name: "  Big\nMike  ",
+                          names: ["  Mike  Got\nLost  ", "", "Mike Got Lost", String(repeating: "x", count: 60)],
+                          taglines: ["Fine", "Fine", String(repeating: "t", count: 90)],
+                          lines: ["idle": ["{who} is here.", "{who} is here.", String(repeating: "l", count: 300)], "bogus": ["nope"]],
+                          heckle: 99),
+            GoatCharacter(id: "mike", name: "", names: ["Mike Got Lost", "Second Mike"]),
+            GoatCharacter(id: "randoms", name: "Impostor"),
+        ]
+        raw.cast += (0..<30).map { GoatCharacter(id: "", name: "Filler \($0)") }
+        raw.randoms.id = "something-else"
+        raw.randoms.name = "Renamed"
+        raw.hiddenPlaces = ["Iggys", "Atlantis"]
+        raw.prize = "  Free\tshots   for everyone, all night long, forever  "
+
+        let clean = raw.sanitized()
+        #expect(clean.cast.count == RaceSettings.maxCast)
+        #expect(Set(clean.cast.map(\.id)).count == clean.cast.count)
+        #expect(!clean.cast.contains { $0.id == GoatCharacter.randomsID })
+
+        let mike = clean.cast[0]
+        #expect(mike.id == "mike")
+        #expect(mike.name == "Big Mike")
+        #expect(mike.names == ["Mike Got Lost", String(repeating: "x", count: 21)])
+        #expect(mike.taglines == ["Fine", String(repeating: "t", count: RaceSettings.maxTaglineLength)])
+        #expect(mike.lines == ["idle": ["{who} is here.", String(repeating: "l", count: RaceSettings.maxLineLength)]])
+        #expect(mike.heckle == 5)
+
+        #expect(clean.cast[1].id == "mike-2")
+        #expect(clean.cast[1].name == "New goat")
+        #expect(clean.cast[1].names == ["Second Mike"])   // a goat name belongs to one character
+
+        #expect(clean.randoms.id == GoatCharacter.randomsID)
+        #expect(clean.randoms.name == GoatCharacter.seedRandoms.name)
+        #expect(clean.hiddenPlaces == ["Iggys"])
+        #expect(clean.prize.hasPrefix("Free shots for everyone"))
+        #expect(clean.prize.count <= RaceSettings.maxPrizeLength)
+        #expect(clean.sanitized() == clean)
+    }
+
+    @Test func storeRemembersTheCastSettingsAndAccessCode() {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SettingsStore(defaults: defaults)
+        store.settings.prize = "Free nachos"
+        store.change("jake") {
+            $0.odds = .cantWin
+            $0.names.append("Jake From Accounting")
+        }
+        let added = store.addCharacter()
+        store.change(added ?? "") { $0.name = "Big Mike" }
+        store.removeCharacter("kim")
+        store.webEnabled = false
+        #expect(store.accessCode.count == 6)
+        let allDigits = store.accessCode.allSatisfy { $0.isNumber }
+        #expect(allDigits)
+
+        let reopened = SettingsStore(defaults: defaults)
+        #expect(reopened.settings == store.settings)
+        #expect(reopened.settings.odds(for: "jake") == .cantWin)
+        #expect(reopened.settings.character("jake")?.names.last == "Jake From Accounting")
+        #expect(reopened.settings.cast.last?.name == "Big Mike")
+        #expect(reopened.settings.character("kim") == nil)
+        #expect(reopened.accessCode == store.accessCode)
+        #expect(reopened.webEnabled == false)
+        #expect(reopened.settings.prizeHeadline == "Free nachos")
+    }
+
+    @Test func tiltingTheOddsDoesNotRedrawTheLineupButChangingTheCastDoes() {
+        var tilted = RaceSettings()
+        tilted.edit("jake") { $0.odds = .alwaysWins }
+        #expect(tilted.lineupInputs == RaceSettings().lineupInputs)
+        var renamed = RaceSettings()
+        renamed.edit("jake") { $0.names = ["Somebody Else"] }
+        #expect(renamed.lineupInputs != RaceSettings().lineupInputs)
+    }
+}
+
+struct RiggingTests {
+
+    private func settings(_ odds: [String: RaceSettings.Odds]) -> RaceSettings {
+        var settings = RaceSettings()
+        for (id, value) in odds { settings.edit(id) { $0.odds = value } }
+        return settings
+    }
+
+    @Test func fairSettingsLeaveItToTheDice() {
+        var rng = SystemRandomNumberGenerator()
+        let lineup = Goat.lineup(using: &rng)
+        #expect(!Rigging.isActive(RaceSettings()))
+        #expect(Rigging.chooseWinner(in: lineup, settings: RaceSettings(), using: &rng) == nil)
+        #expect(Rigging.race(config: .standard, winner: nil).rigNote == nil)
+    }
+
+    @Test func alwaysWinsPicksThatGoatAndCantWinNeverDoes() {
+        var rng = SystemRandomNumberGenerator()
+        let sure = settings(["brandon": .alwaysWins])
+        let never = settings(["jake": .cantWin, GoatCharacter.randomsID: .cantWin])
+        #expect(Rigging.isActive(sure) && Rigging.isActive(never))
+        #expect(Rigging.note(for: never) == "rigged: Jake=cantWin, The randoms=cantWin")
+        for _ in 0..<400 {
+            let lineup = Goat.lineup(using: &rng)
+            #expect(Rigging.chooseWinner(in: lineup, settings: sure, using: &rng).map { lineup[$0].character.id } == "brandon")
+            let other = Rigging.chooseWinner(in: lineup, settings: never, using: &rng).map { lineup[$0].character.id }
+            #expect(other != nil && other != "jake" && other != GoatCharacter.randomsID)
+        }
+    }
+
+    @Test func aFavouriteWinsAboutThreeTimesAsOften() {
+        var rng = SystemRandomNumberGenerator()
+        let tilted = settings(["jake": .favourite])
+        let lineup = Goat.lineup(using: &rng)
+        let trials = 8000
+        var wins = 0
+        for _ in 0..<trials {
+            if let pick = Rigging.chooseWinner(in: lineup, settings: tilted, using: &rng), lineup[pick].character.id == "jake" { wins += 1 }
+        }
+        // One goat at weight 3 among seven at weight 1: three in ten.
+        let share = Double(wins) / Double(trials)
+        #expect(share > 0.27 && share < 0.33)
+    }
+
+    @Test func aRiggedRaceIsStillARealDiceRace() {
+        for winner in 0..<8 {
+            let result = Rigging.race(config: .standard, winner: winner, note: "rigged: test")
+            #expect(result.winnerIndex == winner)
+            #expect(result.rigNote == "rigged: test")
+            var rng = SeededRNG(seed: result.seed)
+            #expect(RaceEngine(config: .standard).simulate(rng: &rng).rolls == result.rolls)
+        }
+    }
+
+    @Test func everyTicketNumberStaysOneInEightWhenRigged() {
+        var rng = SystemRandomNumberGenerator()
+        let rigged = settings(["jake": .alwaysWins])
+        var lineup = Goat.lineup(using: &rng)
+        let names = Set(lineup.map(\.name))
+        var wins = [Int](repeating: 0, count: 8)
+        for _ in 0..<8000 {
+            lineup = Rigging.redeal(lineup, using: &rng)
+            guard let pick = Rigging.chooseWinner(in: lineup, settings: rigged, using: &rng) else { continue }
+            #expect(lineup[pick].character.id == "jake")
+            wins[pick] += 1
+        }
+        #expect(lineup.map(\.number) == Array(1...8))
+        #expect(Set(lineup.map(\.name)) == names)
+        #expect(lineup.enumerated().allSatisfy { $0.element.color == Theme.goatColors[$0.offset] })
+        // Jake wins every time, yet each ticket number wins about 1000 of the 8000.
+        #expect(wins.allSatisfy { $0 > 800 && $0 < 1200 })
+    }
+
+    @Test func historyKeepsTheRigNoteAndStillReadsOldRecords() throws {
+        let rigged = Rigging.race(config: .standard, winner: 2, note: "rigged: Jake=cantWin")
+        let copy = try JSONDecoder().decode(RaceResult.self, from: JSONEncoder().encode(rigged))
+        #expect(copy.rigNote == "rigged: Jake=cantWin")
+
+        let plain = try JSONEncoder().encode(Rigging.race(config: .standard, winner: nil))
+        #expect(!String(decoding: plain, as: UTF8.self).contains("rigNote"))
+        let reread = try JSONDecoder().decode(RaceResult.self, from: plain)
+        #expect(reread.rigNote == nil)
+    }
+}
+
+struct SettingsAPITests {
+
+    private func withStore(_ body: (SettingsStore, SettingsAPI) throws -> Void) rethrows {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        try body(store, SettingsAPI(store: store, room: PickRoom()))
+    }
+
+    private func request(_ method: String, _ path: String = "/api/settings", code: String? = nil, body: String = "") -> HTTPRequest {
+        var headers = ["host": "tv"]
+        if let code { headers["x-access-code"] = code }
+        return HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8))
+    }
+
+    @Test func aRequestIsReadOnlyOnceAllOfItHasArrived() {
+        let raw = "PUT /api/settings?x=1 HTTP/1.1\r\nHost: tv\r\nX-Access-Code: 123456\r\nContent-Length: 4\r\n\r\n{}"
+        #expect(HTTPRequest.parse(Data(raw.utf8)) == .incomplete)
+        guard case .complete(let request) = HTTPRequest.parse(Data((raw + "  ").utf8)) else {
+            Issue.record("expected a complete request")
+            return
+        }
+        #expect(request.method == "PUT")
+        #expect(request.path == "/api/settings")
+        #expect(request.headers["x-access-code"] == "123456")
+        #expect(request.body == Data("{}  ".utf8))
+
+        #expect(HTTPRequest.parse(Data("GET / HTTP/1.1\r\nHost: tv".utf8)) == .incomplete)
+        #expect(HTTPRequest.parse(Data("nonsense\r\n\r\n".utf8)) == .invalid)
+        #expect(HTTPRequest.parse(Data("POST / HTTP/1.1\r\nContent-Length: 9999999\r\n\r\n".utf8)) == .tooLarge)
+        #expect(HTTPRequest.parse(Data("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".utf8)) == .invalid)
+    }
+
+    @Test func thePageIsOpenButTheSettingsNeedTheCode() throws {
+        try withStore { store, api in
+            let page = api.respond(to: request("GET", "/"), from: "phone")
+            #expect(page.status == 200)
+            #expect(page.contentType.hasPrefix("text/html"))
+            // The code must never be baked into the page.
+            #expect(!String(decoding: page.body, as: UTF8.self).contains(store.accessCode))
+
+            #expect(api.respond(to: request("GET"), from: "phone").status == 401)
+            #expect(api.respond(to: request("GET", code: "nope"), from: "phone").status == 401)
+            #expect(api.respond(to: request("GET", "/api/other", code: store.accessCode), from: "phone").status == 404)
+            #expect(api.respond(to: request("DELETE", code: store.accessCode), from: "phone").status == 405)
+
+            let ok = api.respond(to: request("GET", code: store.accessCode), from: "phone")
+            #expect(ok.status == 200)
+            #expect(ok.body.count < HTTPRequest.maxBody / 4)   // the form posts all of this back
+            let json = try #require(try JSONSerialization.jsonObject(with: ok.body) as? [String: Any])
+            let catalog = try #require(json["catalog"] as? [String: Any])
+            #expect((catalog["costumes"] as? [[String: Any]])?.count == GoatCharacter.Costume.allCases.count)
+            #expect((catalog["gaits"] as? [[String: Any]])?.count == GoatCharacter.Gait.allCases.count)
+            #expect((catalog["moments"] as? [[String: Any]])?.count == RaceCommentary.Moment.allCases.count)
+            #expect((catalog["places"] as? [[String: Any]])?.count == RaceSettings.places.count)
+            let settings = try #require(json["settings"] as? [String: Any])
+            #expect((settings["cast"] as? [[String: Any]])?.count == GoatCharacter.seedCast.count)
+            #expect(!String(decoding: ok.body, as: UTF8.self).contains(store.accessCode))
+
+            // What the form receives, it can send straight back without changing anything.
+            let echoed = try JSONSerialization.data(withJSONObject: settings)
+            let put = HTTPRequest(method: "PUT", path: "/api/settings", headers: ["x-access-code": store.accessCode], body: echoed)
+            #expect(api.respond(to: put, from: "phone").status == 200)
+            #expect(store.settings == RaceSettings())
+        }
+    }
+
+    @Test func wrongCodesLockThatPhoneOutForAMinute() {
+        withStore { store, api in
+            let start = Date()
+            let wrong = store.accessCode == "000000" ? "111111" : "000000"
+            for _ in 0..<AttemptLimiter.perClient {
+                #expect(api.respond(to: request("GET", code: wrong), from: "guest", now: start).status == 401)
+            }
+            // Locked out now, even with the right code; another phone is unaffected.
+            #expect(api.respond(to: request("GET", code: store.accessCode), from: "guest", now: start).status == 429)
+            #expect(api.respond(to: request("PUT", code: store.accessCode, body: "{\"prize\":\"Free beer\"}"), from: "guest", now: start).status == 429)
+            #expect(store.settings.prize == "")
+            #expect(api.respond(to: request("GET", code: store.accessCode), from: "staff", now: start).status == 200)
+            #expect(api.respond(to: request("GET", code: store.accessCode), from: "guest", now: start.addingTimeInterval(61)).status == 200)
+        }
+    }
+
+    @Test func putReplacesPatchMergesAndJunkIsRefused() {
+        withStore { store, api in
+            let code = store.accessCode
+            let put = request("PUT", code: code, body: """
+                {"cast":[{"id":"mike","name":"Big Mike","odds":"cantWin","costume":"crown","gait":"prancing",
+                          "names":["Mike From Accounting","<script>alert(1)</script>"],
+                          "lines":{"idle":["{who} is late again."]}},
+                         {"name":"Nameless"}],
+                 "prize":"Free nachos","hiddenPlaces":["Iggys","Atlantis"]}
+                """)
+            #expect(api.respond(to: put, from: "staff").status == 200)
+            #expect(store.settings.cast.map(\.name) == ["Big Mike", "Nameless"])
+            #expect(store.settings.odds(for: "mike") == .cantWin)
+            #expect(store.settings.cast[0].costume == .crown)
+            #expect(store.settings.cast[0].names.first == "Mike From Accounting")
+            #expect(store.settings.cast[0].names.allSatisfy { $0.count <= RaceSettings.maxNameLength })
+            #expect(store.settings.cast[0].lines["idle"] == ["{who} is late again."])
+            #expect(store.settings.randoms == GoatCharacter.seedRandoms)   // not sent, so the seed's
+            #expect(store.settings.prize == "Free nachos")
+            #expect(store.settings.hiddenPlaces == ["Iggys"])
+
+            #expect(api.respond(to: request("PATCH", code: code, body: "{\"heckling\":false}"), from: "staff").status == 200)
+            #expect(store.settings.heckling == false)
+            #expect(store.settings.prize == "Free nachos")
+            #expect(store.settings.cast.count == 2)
+
+            let before = store.settings
+            #expect(api.respond(to: request("PUT", code: code, body: "{\"cast\":[{\"name\":\"X\",\"odds\":\"definitely\"}]}"), from: "staff").status == 400)
+            #expect(api.respond(to: request("PUT", code: code, body: "{\"cast\":[{\"name\":\"X\",\"costume\":\"tuxedo\"}]}"), from: "staff").status == 400)
+            #expect(api.respond(to: request("PATCH", code: code, body: "[1,2]"), from: "staff").status == 400)
+            #expect(api.respond(to: request("PUT", code: code, body: "not json"), from: "staff").status == 400)
+            #expect(store.settings == before)
+
+            // An empty object puts everything back to the seed.
+            #expect(api.respond(to: request("PUT", code: code, body: "{}"), from: "staff").status == 200)
+            #expect(store.settings == RaceSettings())
+        }
+    }
+}
+
+struct PickRoomTests {
+
+    private let phones = (1...12).map { String(format: "%032x", $0) }
+
+    private func openRoom(file: URL? = nil) -> PickRoom {
+        var rng = SystemRandomNumberGenerator()
+        let room = PickRoom(file: file)
+        room.open(with: Goat.lineup(using: &rng))
+        return room
+    }
+
+    @Test func aPhonePicksOnceCanChangeItsMindAndStopsWhenTheRaceStarts() {
+        let room = openRoom()
+        #expect(room.pick(player: phones[0], address: "10.0.0.1", number: 3, round: room.round) == nil)
+        #expect(room.pick(player: phones[0], address: "10.0.0.1", number: 5, round: room.round) == nil)
+        #expect(room.picks == [phones[0]: 5])
+        #expect(room.backers(of: 3) == 0)
+        #expect(room.backers(of: 5) == 1)
+
+        #expect(room.pick(player: phones[1], address: "10.0.0.2", number: 9, round: room.round) == .noSuchGoat)
+        #expect(room.pick(player: phones[1], address: "10.0.0.2", number: 2, round: room.round - 1) == .staleRound)
+        #expect(room.pick(player: "x", address: "10.0.0.2", number: 2, round: room.round) == .badPlayer)
+        #expect(room.pick(player: "<script>alert(1)</script>!!", address: "10.0.0.2", number: 2, round: room.round) == .badPlayer)
+
+        room.close()
+        #expect(room.pick(player: phones[1], address: "10.0.0.2", number: 2, round: room.round) == .closed)
+        #expect(room.pick(player: phones[0], address: "10.0.0.1", number: 1, round: room.round) == .closed)
+        #expect(room.picks == [phones[0]: 5])
+    }
+
+    @Test func oneAddressCannotBackEveryGoat() {
+        let room = openRoom()
+        #expect(room.pick(player: phones[0], address: "10.0.0.1", number: 1, round: room.round) == nil)
+        // A second browser on the same phone.
+        #expect(room.pick(player: phones[1], address: "10.0.0.1", number: 2, round: room.round) == .anotherPhoneHere)
+        // The first one can still change its pick, and another phone is fine.
+        #expect(room.pick(player: phones[0], address: "10.0.0.1", number: 4, round: room.round) == nil)
+        #expect(room.pick(player: phones[2], address: "10.0.0.2", number: 2, round: room.round) == nil)
+        // With the limit switched off (address nil), anything goes.
+        #expect(room.pick(player: phones[3], address: nil, number: 2, round: room.round) == nil)
+        #expect(room.pick(player: phones[4], address: nil, number: 3, round: room.round) == nil)
+        #expect(room.picks.count == 4)
+
+        // Next race: the slate is clean.
+        var rng = SystemRandomNumberGenerator()
+        room.open(with: Goat.lineup(using: &rng))
+        #expect(room.picks.isEmpty)
+        #expect(room.pick(player: phones[1], address: "10.0.0.1", number: 2, round: room.round) == nil)
+    }
+
+    @Test func everyoneOnTheWinnerGetsACouponAndNobodyElseDoes() {
+        let room = openRoom()
+        for (index, phone) in phones.enumerated() {
+            #expect(room.pick(player: phone, address: "10.0.0.\(index)", number: index % 8 + 1, round: room.round) == nil)
+        }
+        room.close()
+        #expect(room.coupons.isEmpty)
+        room.settle(winner: 3, prize: "Free Nachos")
+        room.settle(winner: 3, prize: "Free Nachos")   // a second call must not pay out twice
+        #expect(room.phase == .finished(winner: 3))
+        #expect(room.lastWinners == 2)                 // phones 3 and 11
+        #expect(Set(room.coupons.map(\.player)) == [phones[2], phones[10]])
+        #expect(room.coupons.allSatisfy { $0.prize == "Free Nachos" && $0.goatNumber == 3 && $0.code.count == 6 && $0.redeemedAt == nil })
+        #expect(room.coupons.allSatisfy { $0.goatName == room.goats[2].name })
+        #expect(Set(room.coupons.map(\.code)).count == 2)
+        #expect(room.coupons(for: phones[2]).count == 1)
+        #expect(room.coupons(for: phones[0]).isEmpty)
+    }
+
+    @Test func aCouponIsRedeemedOnceAndSurvivesARelaunch() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("coupons-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let room = openRoom(file: file)
+        #expect(room.pick(player: phones[0], address: nil, number: 6, round: room.round) == nil)
+        room.close()
+        room.settle(winner: 6, prize: "Round Of Shots")
+        let code = try #require(room.coupons.first?.code)
+
+        let relaunched = PickRoom(file: file)
+        #expect(relaunched.coupons == room.coupons)
+        #expect(relaunched.unredeemed.count == 1)
+        #expect(relaunched.redeem(code: "NOPE22") == .unknown)
+        guard case .redeemed(let used) = relaunched.redeem(code: " \(code.lowercased()) ") else {
+            Issue.record("expected the coupon to redeem")
+            return
+        }
+        #expect(used.redeemedAt != nil)
+        guard case .alreadyRedeemed = relaunched.redeem(code: code) else {
+            Issue.record("a coupon must not redeem twice")
+            return
+        }
+        #expect(relaunched.unredeemed.isEmpty)
+        #expect(PickRoom(file: file).unredeemed.isEmpty)
+        // The phone still sees it, marked used, for a few hours; then it goes.
+        #expect(relaunched.coupons(for: phones[0]).first?.redeemedAt != nil)
+        #expect(relaunched.coupons(for: phones[0], now: Date().addingTimeInterval(7 * 3600)).isEmpty)
+    }
+
+    @Test func oldUnclaimedCouponsAreDropped() {
+        let room = openRoom()
+        #expect(room.pick(player: phones[0], address: nil, number: 1, round: room.round) == nil)
+        room.close()
+        room.settle(winner: 1, prize: "Old", now: Date().addingTimeInterval(-Double(PickRoom.keepDays + 1) * 86_400))
+        var rng = SystemRandomNumberGenerator()
+        room.open(with: Goat.lineup(using: &rng))
+        #expect(room.pick(player: phones[1], address: nil, number: 2, round: room.round) == nil)
+        room.close()
+        room.settle(winner: 2, prize: "New")
+        #expect(room.coupons.map(\.prize) == ["New"])
+    }
+}
+
+struct GameAPITests {
+
+    private let phone = String(repeating: "a", count: 32)
+    private let other = String(repeating: "b", count: 32)
+
+    private func make(_ body: (SettingsStore, PickRoom, SettingsAPI) throws -> Void) rethrows {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        store.settings.rules.signup = .off   // these are about picking; signing up has its own tests
+        let room = PickRoom()
+        var rng = SystemRandomNumberGenerator()
+        room.open(with: Goat.lineup(settings: store.settings, using: &rng))
+        try body(store, room, SettingsAPI(store: store, room: room))
+    }
+
+    private func request(_ method: String, _ path: String, player: String? = nil, code: String? = nil, body: String = "") -> HTTPRequest {
+        var headers: [String: String] = [:]
+        if let player { headers["x-player"] = player }
+        if let code { headers["x-access-code"] = code }
+        return HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8))
+    }
+
+    private func json(_ response: HTTPResponse) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+    }
+
+    @Test func theFrontPageIsThePickerAndTheOfficeHasItsOwnAddress() {
+        make { store, _, api in
+            let front = String(decoding: api.respond(to: request("GET", "/"), from: "p").body, as: UTF8.self)
+            let office = String(decoding: api.respond(to: request("GET", "/office"), from: "p").body, as: UTF8.self)
+            #expect(front.contains("/api/pick"))
+            #expect(!front.contains("X-Access-Code"))
+            #expect(office.contains("X-Access-Code"))
+            #expect(!front.contains(store.accessCode) && !office.contains(store.accessCode))
+        }
+    }
+
+    @Test func aPhonePicksWatchesAndCollectsWithoutEverSeeingTheResultEarly() throws {
+        try make { store, room, api in
+            var state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["phase"] as? String == "open")
+            #expect((state["goats"] as? [[String: Any]])?.count == 8)
+            #expect((state["goats"] as? [[String: Any]])?.first?["name"] as? String == room.goats[0].name)
+            #expect(state["pick"] == nil)
+            #expect(state["prize"] as? String == RaceSettings.defaultPrize)
+
+            let round = try #require(state["round"] as? Int)
+            let picked = api.respond(to: request("POST", "/api/pick", player: phone, body: "{\"round\":\(round),\"number\":4}"), from: "10.0.0.1")
+            #expect(picked.status == 200)
+            #expect(try json(picked)["pick"] as? Int == 4)
+            // A second browser at the same address is turned away; with the limit off it is not.
+            #expect(api.respond(to: request("POST", "/api/pick", player: other, body: "{\"round\":\(round),\"number\":5}"), from: "10.0.0.1").status == 403)
+            store.settings.onePickPerAddress = false
+            #expect(api.respond(to: request("POST", "/api/pick", player: other, body: "{\"round\":\(round),\"number\":5}"), from: "10.0.0.1").status == 200)
+            #expect(api.respond(to: request("POST", "/api/pick", body: "{\"round\":\(round),\"number\":5}"), from: "10.0.0.9").status == 400)
+            #expect(api.respond(to: request("POST", "/api/pick", player: phone, body: "nonsense"), from: "10.0.0.1").status == 400)
+
+            room.close()
+            let racing = api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1")
+            state = try json(racing)
+            #expect(state["phase"] as? String == "racing")
+            #expect(state["winner"] == nil)
+            #expect((state["coupons"] as? [Any])?.isEmpty == true)
+            #expect(api.respond(to: request("POST", "/api/pick", player: phone, body: "{\"round\":\(round),\"number\":1}"), from: "10.0.0.1").status == 409)
+
+            room.settle(winner: 4, prize: store.settings.prizeHeadline)
+            state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["phase"] as? String == "finished")
+            #expect(state["winner"] as? Int == 4)
+            let coupons = try #require(state["coupons"] as? [[String: Any]])
+            #expect(coupons.count == 1)
+            #expect(coupons[0]["redeemed"] as? Bool == false)
+            let code = try #require(coupons[0]["code"] as? String)
+
+            // The other phone was on #5: no coupon, and it cannot see anyone else's.
+            let loser = try json(api.respond(to: request("GET", "/api/game", player: other), from: "10.0.0.1"))
+            #expect((loser["coupons"] as? [Any])?.isEmpty == true)
+            #expect(!String(decoding: api.respond(to: request("GET", "/api/game", player: other), from: "10.0.0.1").body, as: UTF8.self).contains(code))
+            #expect(!String(decoding: api.respond(to: request("GET", "/api/game"), from: "10.0.0.1").body, as: UTF8.self).contains(code))
+
+            // Staff need the access code to see or redeem coupons, and never see phone ids.
+            #expect(api.respond(to: request("GET", "/api/coupons"), from: "staff").status == 401)
+            #expect(api.respond(to: request("POST", "/api/coupons/redeem", body: "{\"code\":\"\(code)\"}"), from: "staff").status == 401)
+            let list = api.respond(to: request("GET", "/api/coupons", code: store.accessCode), from: "staff")
+            #expect(list.status == 200)
+            #expect(String(decoding: list.body, as: UTF8.self).contains(code))
+            #expect(!String(decoding: list.body, as: UTF8.self).contains(phone))
+            #expect(api.respond(to: request("POST", "/api/coupons/redeem", code: store.accessCode, body: "{\"code\":\"\(code)\"}"), from: "staff").status == 200)
+            #expect(api.respond(to: request("POST", "/api/coupons/redeem", code: store.accessCode, body: "{\"code\":\"\(code)\"}"), from: "staff").status == 409)
+            #expect(api.respond(to: request("POST", "/api/coupons/redeem", code: store.accessCode, body: "{\"code\":\"ZZZZZZ\"}"), from: "staff").status == 404)
+
+            state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect((state["coupons"] as? [[String: Any]])?.first?["redeemed"] as? Bool == true)
+        }
+    }
+
+    @Test func withARigOnPhonesPickNumbersNotGoatsUntilTheOff() throws {
+        try make { store, room, api in
+            store.change("jake") { $0.odds = .cantWin }
+            let state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["numbersHidden"] as? Bool == true)
+            let goats = try #require(state["goats"] as? [[String: Any]])
+            #expect(goats.count == 8)
+            #expect(goats.allSatisfy { $0["name"] == nil && $0["tagline"] == nil })
+            let body = String(decoding: api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1").body, as: UTF8.self)
+            #expect(room.goats.allSatisfy { !body.contains($0.name) })
+
+            // Once the race is on, the dealt numbers are shown.
+            room.close()
+            let racing = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(racing["numbersHidden"] as? Bool == false)
+            #expect((racing["goats"] as? [[String: Any]])?.first?["name"] as? String == room.goats[0].name)
+        }
+    }
+}
+
+/// A repeatable generator for the tests below (SplitMix64).
+struct TestRNG: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+struct VenueTests {
+
+    @Test func settingsSavedBeforeVenuesExistedLoadAsTheHouseVenue() throws {
+        let old = Data(#"{"prize":"Free Nachos","heckling":false}"#.utf8)
+        let settings = try JSONDecoder().decode(RaceSettings.self, from: old)
+        #expect(settings.venue == Venue())
+        #expect(settings.venue.name == Venue.houseName)
+        #expect(settings.rules == HouseRules())
+        #expect(settings.cast == GoatCharacter.seedCast)
+        #expect(settings.prizeHeadline == "Free Nachos")
+    }
+
+    @Test func whatIsTypedForAVenueIsCleanedUp() {
+        var settings = RaceSettings()
+        settings.venue.name = "   "
+        settings.venue.tagline = String(repeating: "x", count: 200)
+        settings.venue.event = "Pig\nRaces"
+        settings.venue.accent = "red"
+        settings.venue.accentSoft = "#a1b2c3"
+        settings.venue.logoStamp = -4
+        settings.venue.signs = ["Iggys": Venue.Sign(title: String(repeating: "A", count: 90), subtitle: " open  late "),
+                                "Nowhere": Venue.Sign(title: "Nope", subtitle: ""),
+                                "BobbyGs": Venue.Sign(title: " ", subtitle: "")]
+        let clean = settings.sanitized().venue
+        #expect(clean.name == Venue.houseName)
+        #expect(clean.tagline.count == Venue.maxTaglineLength)
+        #expect(clean.event == "Pig Races")
+        #expect(clean.accent == Venue().accent)
+        #expect(clean.accentSoft == "#A1B2C3")
+        #expect(clean.logoStamp == 0)
+        #expect(Set(clean.signs.keys) == ["Iggys"])
+        #expect(clean.signs["Iggys"]?.title.count == Venue.maxSignTitle)
+        #expect(clean.signs["Iggys"]?.subtitle == "open late")
+        #expect(UIColor(hex: "#FF0000") != nil)
+        #expect(UIColor(hex: "FF0000") == nil)
+        #expect(UIColor(hex: "#GG0000") == nil)
+    }
+
+    @Test func aNewVenueCarriesNothingOfTheHouseVenue() throws {
+        let settings = RaceSettings.newVenue(named: "  Salty  Dog Saloon ")
+        #expect(settings.venue.name == "Salty Dog Saloon")
+        #expect(settings.venue.logo == .lettered)
+        #expect(settings.venue.tone == .clean)
+        #expect(settings.cast.isEmpty)
+        #expect(settings.prizeHeadline == "$25 Gift Card")
+        #expect(settings == settings.sanitized())
+        let json = String(decoding: try JSONEncoder().encode(settings), as: UTF8.self)
+        // (Place ids such as "Iggys" are internal and stay; what is shown must not name the neighbours.)
+        for local in ["Boon", "Narragansett", "Jake", "Brandon", "Kim", "Iggy's", "IGGY", "Charlie O", "CHARLIE", "Ocean Mist", "OCEAN MIST",
+                      "Bobby G", "Old Mountain", "OLD MOUNTAIN", "Point Judith", "Towers"] {
+            #expect(!json.contains(local), "a new venue still mentions \(local)")
+        }
+        #expect(Set(settings.venue.signs.keys) == Set(Scenery.spots.filter { $0.seed != nil }.map(\.id)))
+
+        // It can run a race straight away: eight different goats, all fit for a family room.
+        var rng = TestRNG(seed: 11)
+        for _ in 0..<40 {
+            let lineup = Goat.lineup(settings: settings, using: &rng)
+            #expect(Set(lineup.map(\.name)).count == 8)
+            #expect(Set(lineup.map(\.tagline)).count == 8, "taglines repeat: \(lineup.map(\.tagline))")
+            for goat in lineup {
+                #expect(Venue.Tone.clean.allows(goat.name), "\(goat.name)")
+                #expect(Venue.Tone.clean.allows(goat.tagline), "\(goat.tagline)")
+                #expect(!GoatNames.localOnly.contains(goat.name))
+            }
+        }
+    }
+
+    @Test func keepingItCleanLeavesOutTheRoughStuffWithoutDeletingIt() {
+        #expect(Venue.Tone.clean.allows("Sir Baa-rington"))
+        #expect(Venue.Tone.clean.allows("{name} would like to pass the salt."))   // "pass" and "class" are not rough
+        #expect(!Venue.Tone.clean.allows("Lovable dumbass"))
+        #expect(!Venue.Tone.clean.allows("{name} tips like crap."))
+        #expect(!Venue.Tone.clean.allows("Passed Out Pete"))
+        #expect(!Venue.Tone.clean.allows("{name} is in last. Hungover. Classic."))
+        #expect(Venue.Tone.anything.allows("{name} tips like crap."))
+
+        var settings = RaceSettings()
+        settings.venue.tone = .clean
+        #expect(settings.sanitized().cast == GoatCharacter.seedCast)   // the stored cast is untouched
+        var rng = TestRNG(seed: 3)
+        for _ in 0..<60 {
+            for goat in Goat.lineup(settings: settings, using: &rng) {
+                #expect(Venue.Tone.clean.allows(goat.name), "\(goat.name)")
+                #expect(Venue.Tone.clean.allows(goat.tagline), "\(goat.tagline)")
+                for moment in RaceCommentary.Moment.allCases {
+                    let lines = RaceCommentary.lines(for: goat, moment)
+                    #expect(!lines.isEmpty, "\(goat.character.name) has nothing to say when \(moment.rawValue)")
+                    #expect(lines.allSatisfy(Venue.Tone.clean.allows), "\(lines)")
+                }
+            }
+        }
+        // With anything allowed, the rough lines are still there.
+        settings.venue.tone = .anything
+        let rough = (0..<60).flatMap { _ in Goat.lineup(settings: settings, using: &rng) }
+        #expect(rough.contains { !Venue.Tone.clean.allows($0.name) || !Venue.Tone.clean.allows($0.tagline) })
+    }
+
+    @Test func aCharacterWithNothingCleanToSayStillHasLines() {
+        var settings = RaceSettings.newVenue(named: "Test Kitchen")
+        settings.cast = [GoatCharacter(id: "chef", name: "Chef", names: ["Damn Good Chef"], taglines: ["Pissed off"],
+                                       lines: ["leading": ["{who} leads. Holy crap."]])]
+        settings.randoms.lines = [:]
+        var rng = TestRNG(seed: 5)
+        let lineup = Goat.lineup(settings: settings.sanitized(), using: &rng)
+        let chef = lineup.first { $0.character.id == "chef" }
+        #expect(chef?.name == "Chef")          // no clean goat name: runs under their own
+        #expect(chef?.tagline == "")
+        for goat in lineup {
+            for moment in RaceCommentary.Moment.allCases {
+                let lines = RaceCommentary.lines(for: goat, moment)
+                #expect(!lines.isEmpty && lines.allSatisfy(Venue.Tone.clean.allows))
+            }
+        }
+    }
+
+    @Test func aLogoCanAlwaysBeDrawnFromTheName() {
+        for name in ["Salty Dog Saloon", "Al's", "The Very Long Named Bar And Grill Of Providence", ""] {
+            let image = VenueLogo.lettered(name)
+            #expect(image.size == CGSize(width: 512, height: 512))
+        }
+        var venue = Venue()
+        venue.name = "Nobody Uploaded Anything Here"
+        venue.logo = .lettered
+        #expect(VenueLogo.png(for: venue).starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        #expect(!VenueLogo.store(upload: Data("not an image".utf8)))
+        #expect(!VenueLogo.store(upload: Data(count: VenueLogo.maxUploadBytes + 1)))
+    }
+}
+
+struct HouseRulesTests {
+
+    private let phones = (1...12).map { String(format: "%032x", $0) }
+
+    private func make(_ change: (inout RaceSettings) -> Void = { _ in },
+                      _ body: (SettingsStore, PickRoom, SettingsAPI) throws -> Void) rethrows {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        var settings = store.settings
+        settings.rules.signup = .off
+        change(&settings)
+        store.settings = settings.sanitized()
+        let room = PickRoom()
+        var rng = SystemRandomNumberGenerator()
+        room.open(with: Goat.lineup(settings: store.settings, using: &rng))
+        try body(store, room, SettingsAPI(store: store, room: room))
+    }
+
+    private func request(_ method: String, _ path: String, player: String? = nil, code: String? = nil, body: String = "") -> HTTPRequest {
+        var headers: [String: String] = [:]
+        if let player { headers["x-player"] = player }
+        if let code { headers["x-access-code"] = code }
+        return HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8))
+    }
+
+    private func json(_ response: HTTPResponse) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+    }
+
+    @Test func rulesAreKeptWithinReason() {
+        var rules = HouseRules()
+        rules.entry = .code
+        rules.entryCode = " ab-12 cd! "
+        rules.prizesPerRace = -3
+        rules.couponHours = 0
+        rules.raceEveryMinutes = 9_000
+        var clean = rules.sanitized()
+        #expect(clean.entryCode == "AB12CD")
+        #expect(clean.prizesPerRace == 0)
+        #expect(clean.couponHours == 1)
+        #expect(clean.raceEveryMinutes == 120)
+        #expect(clean.matches(entryCode: "ab12cd"))
+        #expect(clean.matches(entryCode: " AB-12-CD "))
+        #expect(!clean.matches(entryCode: "AB12C"))
+
+        // Asking for a code without choosing one makes one; with no code, nothing matches.
+        rules.entryCode = ""
+        clean = rules.sanitized()
+        #expect(clean.entryCode.count == 4)
+        let allDigits = clean.entryCode.allSatisfy { $0.isNumber }
+        #expect(allDigits)
+        #expect(!HouseRules().matches(entryCode: ""))
+    }
+
+    @Test func withAnEntryCodeOnlyGuestsWhoHaveItCanPick() throws {
+        try make({ $0.rules.entry = .code; $0.rules.entryCode = "GOAT7" }) { store, room, api in
+            let state = try json(api.respond(to: request("GET", "/api/game", player: phones[0]), from: "10.0.0.1"))
+            #expect(state["entry"] as? String == "code")
+            #expect(!String(decoding: api.respond(to: request("GET", "/api/game", player: phones[0]), from: "10.0.0.1").body, as: UTF8.self).contains("GOAT7"))
+            let round = room.round
+            func pick(_ code: String?, from address: String = "10.0.0.1") -> Int {
+                let field = code.map { ",\"code\":\"\($0)\"" } ?? ""
+                return api.respond(to: request("POST", "/api/pick", player: phones[0], body: "{\"round\":\(round),\"number\":2\(field)}"), from: address).status
+            }
+            #expect(pick(nil) == 403)
+            #expect(pick("") == 403)
+            #expect(pick("GOAT8") == 403)
+            #expect(room.picks.isEmpty)
+            #expect(pick("goat7") == 200)
+            #expect(room.picks[phones[0]] == 2)
+
+            // Guessing gets a device shut out for a minute; the right code then waits too.
+            for _ in 0..<10 { _ = pick("0000", from: "10.0.0.66") }
+            #expect(pick("0000", from: "10.0.0.66") == 429)
+            #expect(pick("GOAT7", from: "10.0.0.66") == 429)
+            #expect(pick("GOAT7", from: "10.0.0.2") == 200)
+
+            // A new code shuts out the old one.
+            store.settings.rules.entryCode = "NEW1"
+            #expect(pick("GOAT7", from: "10.0.0.2") == 403)
+        }
+    }
+
+    @Test func aVenueOnPaperTicketsHasNoPickingOnPhones() throws {
+        try make({ $0.rules.entry = .tickets }) { _, room, api in
+            let state = try json(api.respond(to: request("GET", "/api/game", player: phones[0]), from: "10.0.0.1"))
+            #expect(state["entry"] as? String == "tickets")
+            #expect((state["goats"] as? [Any])?.isEmpty == true)
+            let picked = api.respond(to: request("POST", "/api/pick", player: phones[0], body: "{\"round\":\(room.round),\"number\":2}"), from: "10.0.0.1")
+            #expect(picked.status == 403)
+            #expect(room.picks.isEmpty)
+        }
+    }
+
+    @Test func whenThePrizeIsDrawnOnlyThatManyPhonesGetIt() throws {
+        try make({ $0.rules.prizesPerRace = 2 }) { store, room, api in
+            for (index, phone) in phones.prefix(6).enumerated() {
+                #expect(room.pick(player: phone, address: nil, number: index < 5 ? 4 : 1, round: room.round) == nil)
+            }
+            room.close()
+            room.settle(winner: 4, prize: "Round", limit: store.settings.rules.prizesPerRace, hours: 12)
+            #expect(room.lastBackers == 5)
+            #expect(room.lastWinners == 2)
+            #expect(room.coupons.count == 2)
+            #expect(room.lastDrawn.isSubset(of: Set(phones.prefix(5))))
+
+            let lucky = try #require(room.lastDrawn.first)
+            let unlucky = try #require(phones.prefix(5).first { !room.lastDrawn.contains($0) })
+            let won = try json(api.respond(to: request("GET", "/api/game", player: lucky), from: "p"))
+            #expect(won["drawn"] as? Bool == true)
+            #expect((won["coupons"] as? [Any])?.count == 1)
+            #expect(won["backers"] as? Int == 5)
+            let missed = try json(api.respond(to: request("GET", "/api/game", player: unlucky), from: "p"))
+            #expect(missed["drawn"] as? Bool == false)
+            #expect(missed["pick"] as? Int == 4)
+            #expect((missed["coupons"] as? [Any])?.isEmpty == true)
+        }
+
+        // Over many races the draw is not always the same phones.
+        var seen: Set<String> = []
+        for seed in 0..<40 {
+            let room = PickRoom()
+            var lineupRNG = TestRNG(seed: 1)
+            room.open(with: Goat.lineup(using: &lineupRNG))
+            for phone in phones.prefix(4) { _ = room.pick(player: phone, address: nil, number: 3, round: room.round) }
+            room.close()
+            var rng = TestRNG(seed: UInt64(seed))
+            room.settle(winner: 3, prize: "x", limit: 1, hours: 12, now: Date(), using: &rng)
+            seen.formUnion(room.lastDrawn)
+        }
+        #expect(seen.count == 4)
+    }
+
+    @Test func aCouponRunsOutWhenTheHouseSaysSo() throws {
+        try make({ $0.rules.couponHours = 12 }) { store, room, api in
+            let start = Date()
+            #expect(room.pick(player: phones[0], address: nil, number: 6, round: room.round) == nil)
+            room.close()
+            room.settle(winner: 6, prize: "Free Dessert", limit: 0, hours: store.settings.rules.couponHours, now: start)
+            let code = try #require(room.coupons.first?.code)
+            #expect(room.coupons.first?.expiresAt == start.addingTimeInterval(12 * 3600))
+
+            let later = start.addingTimeInterval(13 * 3600)
+            #expect(room.unredeemed(at: start.addingTimeInterval(11 * 3600)).count == 1)
+            #expect(room.unredeemed(at: later).isEmpty)
+            let phone = try json(api.respond(to: request("GET", "/api/game", player: phones[0]), from: "p", now: later))
+            #expect((phone["coupons"] as? [[String: Any]])?.first?["expired"] as? Bool == true)
+            let refused = api.respond(to: request("POST", "/api/coupons/redeem", code: store.accessCode, body: "{\"code\":\"\(code)\"}"), from: "staff", now: later)
+            #expect(refused.status == 410)
+            guard case .expired = room.redeem(code: code, now: later) else {
+                Issue.record("an expired coupon must not redeem")
+                return
+            }
+            // In time, it redeems, and a redeemed coupon is not later called expired.
+            guard case .redeemed = room.redeem(code: code, now: start.addingTimeInterval(3600)) else {
+                Issue.record("a coupon in date should redeem")
+                return
+            }
+            #expect(room.coupons.first?.isExpired(at: later) == false)
+            // A redeemed coupon stays on the phone for a few hours, then goes.
+            #expect(room.coupons(for: phones[0], now: start.addingTimeInterval(2 * 3600)).count == 1)
+            #expect(room.coupons(for: phones[0], now: start.addingTimeInterval(40 * 3600)).isEmpty)
+        }
+    }
+
+    @Test func racesOnAScheduleStartThemselves() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        #expect(room.startsAt == nil)          // staff start races unless told otherwise
+        coordinator.tick(now: Date().addingTimeInterval(86_400))
+        #expect(coordinator.phase == .ready)
+
+        let old = store.settings
+        store.settings.rules.raceEveryMinutes = 5
+        coordinator.settingsChanged(from: old, to: store.settings)
+        let due = try #require(room.startsAt)
+        #expect(abs(due.timeIntervalSinceNow - 300) < 5)
+
+        let api = SettingsAPI(store: store, room: room)
+        let state = try json(api.respond(to: request("GET", "/api/game"), from: "p", now: due.addingTimeInterval(-42.5)))
+        #expect(state["startsIn"] as? Int == 43)
+
+        coordinator.tick(now: due.addingTimeInterval(-1))
+        #expect(coordinator.phase == .ready)
+        coordinator.tick(now: due)
+        guard case .racing(let result) = coordinator.phase else {
+            Issue.record("the race should have started")
+            return
+        }
+        #expect(room.phase == .racing)
+        #expect(room.startsAt == nil)
+
+        // After the Winner screen, the next one is on the clock again.
+        coordinator.raceFinishedAnimating(result: result)
+        coordinator.returnToReady()
+        #expect(room.startsAt != nil)
+        #expect(room.phase == .open)
+    }
+
+    @Test func theVenueIsOnThePageGuestsSeeAndOnlyStaffCanChangeIt() throws {
+        try make({ $0.venue.name = "Salty Dog Saloon"; $0.venue.accent = "#17A7A0"; $0.venue.logo = .lettered }) { store, _, api in
+            let state = try json(api.respond(to: request("GET", "/api/game"), from: "p"))
+            #expect(state["venue"] as? String == "Salty Dog Saloon")
+            #expect(state["accent"] as? String == "#17A7A0")
+
+            let logo = api.respond(to: request("GET", "/logo.png"), from: "p")
+            #expect(logo.status == 200)
+            #expect(logo.contentType == "image/png")
+            #expect(logo.body.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+
+            #expect(api.respond(to: request("PUT", "/api/logo", body: "junk"), from: "p").status == 401)
+            #expect(api.respond(to: request("PUT", "/api/logo", code: store.accessCode, body: "junk"), from: "staff").status == 400)
+            #expect(store.settings.venue.logo == .lettered)
+
+            #expect(api.respond(to: request("POST", "/api/venue/new", body: "{\"name\":\"Evil Twin\"}"), from: "p").status == 401)
+            #expect(store.settings.venue.name == "Salty Dog Saloon")
+            #expect(api.respond(to: request("POST", "/api/venue/new", code: store.accessCode, body: "{\"name\":\"  \"}"), from: "staff").status == 400)
+            let made = api.respond(to: request("POST", "/api/venue/new", code: store.accessCode, body: "{\"name\":\"<b>Tiki Hut</b>\"}"), from: "staff")
+            #expect(made.status == 200)
+            #expect(store.settings.venue.name == "<b>Tiki Hut</b>")   // kept as text; every screen shows it as text
+            #expect(store.settings.cast.isEmpty)
+
+            // Another venue cannot put the house venue's logo up, whatever it posts.
+            let sneaky = api.respond(to: request("PATCH", "/api/settings", code: store.accessCode, body: "{\"venue\":{\"name\":\"Tiki Hut\",\"logo\":\"house\"}}"), from: "staff")
+            #expect(sneaky.status == 200)
+            #expect(store.settings.venue.logo == .lettered)
+
+            // The catalog tells the staff page what it can offer.
+            let catalog = try #require(try json(made)["catalog"] as? [String: Any])
+            #expect((catalog["palettes"] as? [Any])?.count == Venue.palettes.count)
+            #expect((catalog["spots"] as? [Any])?.count == RaceSettings.places.count)
+            #expect(catalog["defaultPrize"] as? String == "$25 Gift Card")
+        }
+    }
+}
+
+struct PrizeTests {
+
+    private func json(_ response: HTTPResponse) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+    }
+
+    @Test func thePrizeIsPickedFromAListOrTyped() {
+        var settings = RaceSettings()
+        #expect(settings.prizeChoices.first == RaceSettings.defaultPrize)
+        #expect(settings.prizeChoices == [RaceSettings.defaultPrize] + RaceSettings.starterPrizes)
+
+        settings.choosePrize("Free Dessert")
+        #expect(settings.prizeHeadline == "Free Dessert")
+        #expect(settings.prizes == RaceSettings.starterPrizes)      // choosing does not change the list
+
+        settings.choosePrize("  Bucket   of Wings ", keep: true)     // typing a new one keeps it
+        #expect(settings.prizeHeadline == "Bucket of Wings")
+        #expect(settings.prizes.last == "Bucket of Wings")
+        settings.choosePrize("bucket of wings", keep: true)
+        #expect(settings.prizes.filter { $0.lowercased() == "bucket of wings" }.count == 1)
+
+        settings.choosePrize("   ")                                   // nothing typed changes nothing
+        #expect(settings.prizeHeadline == "bucket of wings")
+
+        settings.choosePrize(RaceSettings.defaultPrize.uppercased(), keep: true)   // the standing prize is never a copy on the list
+        #expect(settings.prize == "")
+        #expect(settings.prizeHeadline == RaceSettings.defaultPrize)
+
+        settings.choosePrize("Free Dessert")
+        settings.removePrize("free dessert")                          // removing the one in use falls back
+        #expect(settings.prizeHeadline == RaceSettings.defaultPrize)
+        #expect(!settings.prizeChoices.contains("Free Dessert"))
+
+        // A prize set some other way (the API, an old profile) is still offered.
+        settings.prize = "Mystery Box"
+        #expect(settings.prizeChoices.last == "Mystery Box")
+    }
+
+    @Test func thePrizeListIsKeptWithinReason() throws {
+        var raw = RaceSettings()
+        raw.prizes = ["  Free\tFries ", "free fries", "", String(repeating: "x", count: 80)] + (1...30).map { "Prize \($0)" }
+        let clean = raw.sanitized()
+        #expect(clean.prizes.count == RaceSettings.maxPrizes)
+        #expect(clean.prizes[0] == "Free Fries")
+        #expect(clean.prizes[1].count == RaceSettings.maxPrizeLength)
+        #expect(clean.sanitized() == clean)
+        #expect(RaceSettings().sanitized() == RaceSettings())
+
+        // Settings saved before there was a list get the starter list, and keep their prize.
+        let old = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"prize":"Free Nachos"}"#.utf8))
+        #expect(old.prizes == RaceSettings.starterPrizes)
+        #expect(old.prizeChoices.contains("Free Nachos"))
+    }
+
+    @Test func aRaceKeepsThePrizeItStartedWith() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        store.settings.rules.signup = .off
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        let api = SettingsAPI(store: store, room: room)
+        let phones = (1...8).map { String(format: "%032x", $0) }
+        store.settings.onePickPerAddress = false
+        store.settings.choosePrize("Free Appetizer")
+
+        // On the start screen a change shows at once.
+        var state = try json(api.respond(to: HTTPRequest(method: "GET", path: "/api/game", headers: [:], body: Data()), from: "p", now: Date()))
+        #expect(state["prize"] as? String == "Free Appetizer")
+        #expect(room.prize == nil)
+
+        for (index, phone) in phones.enumerated() {
+            #expect(room.pick(player: phone, address: nil, number: index + 1, round: room.round) == nil)
+        }
+        coordinator.startRace()
+        #expect(room.prize == "Free Appetizer")
+
+        // Staff change it while the goats are running: this race is still for what it started with.
+        store.settings.choosePrize("Free Dessert")
+        state = try json(api.respond(to: HTTPRequest(method: "GET", path: "/api/game", headers: [:], body: Data()), from: "p", now: Date()))
+        #expect(state["prize"] as? String == "Free Appetizer")
+        guard case .racing(let result) = coordinator.phase else {
+            Issue.record("the race should be running")
+            return
+        }
+        coordinator.raceFinishedAnimating(result: result)
+        #expect(room.coupons.count == 1)
+        #expect(room.coupons.first?.prize == "Free Appetizer")
+
+        // The next race is for the new one.
+        coordinator.returnToReady()
+        #expect(room.prize == nil)
+        state = try json(api.respond(to: HTTPRequest(method: "GET", path: "/api/game", headers: [:], body: Data()), from: "p", now: Date()))
+        #expect(state["prize"] as? String == "Free Dessert")
+    }
+
+    @Test func theStaffPageGetsThePrizeList() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let api = SettingsAPI(store: store, room: PickRoom())
+        let headers = ["x-access-code": store.accessCode]
+        let body = Data(#"{"prize":"Free Dessert","prizes":["Free Dessert","Mug Club Mug","mug club mug"]}"#.utf8)
+        let saved = api.respond(to: HTTPRequest(method: "PATCH", path: "/api/settings", headers: headers, body: body), from: "staff", now: Date())
+        #expect(saved.status == 200)
+        let catalog = try #require(try json(saved)["catalog"] as? [String: Any])
+        #expect(catalog["prize"] as? String == "Free Dessert")
+        #expect(catalog["prizes"] as? [String] == [RaceSettings.defaultPrize, "Free Dessert", "Mug Club Mug"])
+        #expect(store.settings.prizes == ["Free Dessert", "Mug Club Mug"])
+    }
+}
+
+struct SceneryTests {
+
+    private func spot(_ id: String) throws -> Scenery.Spot { try #require(Scenery.spot(id)) }
+
+    @Test func theCourseStartsAsItAlwaysWas() throws {
+        let settings = RaceSettings()
+        #expect(Scenery.spots.count == 8)
+        #expect(Set(Scenery.spots.map(\.id)).count == 8)
+        for spot in Scenery.spots {
+            #expect(Scenery.kind(at: spot, in: settings)?.id == spot.home)
+            #expect(Scenery.kind(spot.home) != nil)
+        }
+        #expect(Scenery.lettering(at: try spot("Iggys"), in: settings) == Venue.Sign(title: "IGGY'S", subtitle: "DOUGHBOYS & CHOWDER HOUSE"))
+        #expect(Scenery.lettering(at: try spot("Towers"), in: settings) == nil)        // no sign on the towers
+        #expect(Scenery.lettering(at: try spot("Market"), in: settings) == nil)        // the market carries the logo instead
+        #expect(Scenery.summary(of: try spot("CharlieOs"), in: settings) == "Tavern · CHARLIE O'S")
+        // The spots run down the course in order, and every kind with a sign has a way to letter it.
+        #expect(Scenery.spots.map(\.x) == Scenery.spots.map(\.x).sorted())
+        for kind in Scenery.kinds where kind.hasSign {
+            #expect(SceneTextures.placeSigns.contains { $0.anchor == kind.id && Double($0.width) == kind.signWidth }, "no sign style for \(kind.id)")
+        }
+    }
+
+    @Test func anyBuildingCanStandOnAnySpotItFits() throws {
+        var settings = RaceSettings()
+        let lot = try spot("Iggys")
+        Scenery.stand("Brewery", on: lot, in: &settings)
+        settings = settings.sanitized()
+        #expect(Scenery.kind(at: lot, in: settings)?.id == "Brewery")
+        // A different kind of place says what it is, not what used to be here.
+        #expect(Scenery.lettering(at: lot, in: settings) == Venue.Sign(title: "THE BREWERY", subtitle: "TAPROOM  •  TOURS"))
+        settings.venue.signs["Iggys"] = Venue.Sign(title: "Hop Yard", subtitle: "open late")
+        #expect(Scenery.lettering(at: lot, in: settings) == Venue.Sign(title: "Hop Yard", subtitle: "OPEN LATE"))
+        settings.venue.signs["Iggys"] = Venue.Sign(title: "", subtitle: "Trivia Tuesdays")
+        #expect(Scenery.lettering(at: lot, in: settings) == Venue.Sign(title: "THE BREWERY", subtitle: "TRIVIA TUESDAYS"))
+
+        // The same kind can stand in two places, and going back to a spot's own building is the default again.
+        Scenery.stand("Brewery", on: try spot("BobbyGs"), in: &settings)
+        Scenery.stand("ClamShack", on: lot, in: &settings)
+        #expect(settings.venue.buildings == ["BobbyGs": "Brewery"])
+
+        // A sign-less landmark can go on the street, and a bar on the point.
+        Scenery.stand("Lighthouse", on: try spot("Towers"), in: &settings)
+        Scenery.stand("Tavern", on: try spot("Lighthouse"), in: &settings)
+        #expect(Scenery.lettering(at: try spot("Towers"), in: settings) == nil)
+        #expect(Scenery.lettering(at: try spot("Lighthouse"), in: settings)?.title == "THE TAVERN")
+
+        // The market hall only fits the square at the finish, the towers only the street.
+        let before = settings
+        Scenery.stand("Market", on: lot, in: &settings)
+        Scenery.stand("Towers", on: try spot("OceanMist"), in: &settings)
+        Scenery.stand("Castle", on: lot, in: &settings)
+        #expect(settings == before)
+        #expect(!Scenery.choices(for: lot).contains { $0.id == "Market" })
+        #expect(Scenery.choices(for: lot).first?.id == "ClamShack")
+        #expect(Scenery.choices(for: try spot("Market")).first?.id == "Market")
+        #expect(!Scenery.choices(for: try spot("Market")).contains { $0.id == "Towers" })
+
+        // Another building at the finish carries the venue's name.
+        settings.venue.name = "Salty Dog Saloon"
+        Scenery.stand("Tavern", on: try spot("Market"), in: &settings)
+        #expect(Scenery.lettering(at: try spot("Market"), in: settings)?.title == "SALTY DOG SALOON")
+
+        // An empty lot.
+        Scenery.stand(nil, on: lot, in: &settings)
+        #expect(Scenery.kind(at: lot, in: settings) == nil)
+        #expect(Scenery.lettering(at: lot, in: settings) == nil)
+        #expect(Scenery.summary(of: lot, in: settings) == "Nothing")
+        Scenery.stand("Pizzeria", on: lot, in: &settings)
+        #expect(Scenery.summary(of: lot, in: settings) == "Pizza parlour · PIZZA")
+    }
+
+    @Test func whatStandsWhereIsKeptWithinReason() throws {
+        var raw = RaceSettings()
+        raw.venue.buildings = ["Iggys": "Castle", "Atlantis": "Tavern", "CharlieOs": "Tavern", "OceanMist": "Towers",
+                               "Towers": "Market", "BobbyGs": "Lighthouse", "Market": "Brewery"]
+        let clean = raw.sanitized()
+        #expect(clean.venue.buildings == ["BobbyGs": "Lighthouse", "Market": "Brewery"])
+        #expect(clean.sanitized() == clean)
+        // Settings saved before buildings could be moved still load, with everything where it was.
+        let old = try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"hiddenPlaces":["Iggys"],"venue":{"name":"Boon Street Market"}}"#.utf8))
+        #expect(old.venue.buildings.isEmpty)
+        #expect(Scenery.kind(at: try spot("Iggys"), in: old) == nil)
+        #expect(Scenery.kind(at: try spot("Towers"), in: old)?.id == "Towers")
+    }
+
+    @Test func theStaffPageCanRearrangeTheCourse() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let api = SettingsAPI(store: store, room: PickRoom())
+        let body = Data(#"{"hiddenPlaces":["Towers"],"venue":{"buildings":{"Iggys":"Pizzeria","OceanMist":"Market"},"signs":{"Iggys":{"title":"Sal's","subtitle":""}}}}"#.utf8)
+        let saved = api.respond(to: HTTPRequest(method: "PATCH", path: "/api/settings", headers: ["x-access-code": store.accessCode], body: body),
+                                from: "staff", now: Date())
+        #expect(saved.status == 200)
+        #expect(store.settings.venue.buildings == ["Iggys": "Pizzeria"])
+        let payload = try #require(try JSONSerialization.jsonObject(with: saved.body) as? [String: Any])
+        let catalog = try #require(payload["catalog"] as? [String: Any])
+        let spots = try #require(catalog["spots"] as? [[String: Any]])
+        #expect(spots.count == Scenery.spots.count)
+        let lot = try #require(spots.first { $0["id"] as? String == "Iggys" })
+        #expect(lot["kind"] as? String == "Pizzeria")
+        #expect(lot["title"] as? String == "PIZZA")            // what the sign would say with nothing typed
+        #expect(lot["summary"] as? String == "Pizza parlour · Sal's")
+        #expect(lot["hasSign"] as? Bool == true)
+        #expect((lot["choices"] as? [[String: Any]])?.first?["id"] as? String == "ClamShack")
+        let towers = try #require(spots.first { $0["id"] as? String == "Towers" })
+        #expect(towers["kind"] as? String == "")
+        #expect(towers["summary"] as? String == "Nothing")
+        let water = try #require(spots.first { $0["id"] as? String == "OceanMist" })
+        #expect(water["kind"] as? String == "BeachBar")          // the market hall does not fit over the water
+    }
+
+    @Test func everyKindOfBuildingHasItsModel() throws {
+        let coast = RaceAssets.templates.coast
+        for id in Scenery.kinds.map(\.id) + [Scenery.deck] {
+            #expect(coast.childNode(withName: "Kind" + id, recursively: true) != nil, "no model for \(id)")
+        }
+        for kind in Scenery.kinds where kind.hasSign {
+            let model = try #require(coast.childNode(withName: "Kind" + kind.id, recursively: true))
+            #expect(model.childNode(withName: kind.id + "Sign", recursively: true) != nil, "no sign anchor on \(kind.id)")
+        }
+        let market = try #require(coast.childNode(withName: "Kind" + Scenery.market, recursively: true))
+        #expect(market.childNode(withName: "MarketLogoSign", recursively: true) != nil)
+        #expect(market.childNode(withName: "MarketBandSign", recursively: true) != nil)
+    }
+}
+
+struct RaceLengthTests {
+
+    private func results() -> [RaceResult] {
+        (1...30).map { seed in
+            var rng = SeededRNG(seed: UInt64(seed) &* 104_729)
+            return RaceEngine(config: .standard).simulate(rng: &rng)
+        }
+    }
+
+    @Test func aRaceRunsAboutAsLongAsTheHouseAsksFor() {
+        for result in results() {
+            let standard = RaceTimeline(result: result, courseLength: 240).duration
+            #expect(RaceTimeline(result: result, courseLength: 240, seconds: 0).duration == standard)
+            for seconds in HouseRules.lengthChoices where seconds > 0 {
+                let timeline = RaceTimeline(result: result, courseLength: 240, seconds: seconds)
+                #expect(timeline.duration >= Double(seconds) * 0.8 - 1e-9)
+                #expect(timeline.duration <= Double(seconds) * 1.2 + 1e-9)
+                // The same race, only shown faster or slower: the dice's winner is alone on the line.
+                let atFinish = timeline.distances(at: timeline.duration)
+                #expect(abs(atFinish[result.winnerIndex] - 240) < 1e-6)
+                for goat in atFinish.indices where goat != result.winnerIndex {
+                    #expect(atFinish[goat] < 240)
+                }
+                var last = timeline.distances(at: 0)
+                var time = 0.0
+                while time <= timeline.duration {
+                    let now = timeline.distances(at: time)
+                    for goat in now.indices { #expect(now[goat] >= last[goat] - 1e-9) }
+                    last = now
+                    time += timeline.duration / 200
+                }
+            }
+        }
+    }
+
+    @Test func theLengthIsKeptWithinReason() throws {
+        var rules = HouseRules()
+        #expect(rules.raceSeconds == 0)
+        rules.raceSeconds = 5
+        #expect(rules.sanitized().raceSeconds == RaceTimeline.shortest)
+        rules.raceSeconds = 99_999
+        #expect(rules.sanitized().raceSeconds == RaceTimeline.longest)
+        rules.raceSeconds = -4
+        #expect(rules.sanitized().raceSeconds == 0)
+        #expect(HouseRules.lengthLabel(0) == "60 to 90 seconds (standard)")
+        #expect(HouseRules.lengthLabel(30) == "About 30 seconds")
+        #expect(HouseRules.lengthLabel(120) == "About 2 minutes")
+        // Rules saved before races had a length still load.
+        let old = try JSONDecoder().decode(HouseRules.self, from: Data(#"{"entry":"code","entryCode":"DOG42"}"#.utf8))
+        #expect(old.raceSeconds == 0)
+    }
+}
+
+struct GuestSignupTests {
+
+    private let phone = String(repeating: "a", count: 32)
+    private let other = String(repeating: "b", count: 32)
+
+    private func make(_ body: (SettingsStore, PickRoom, GuestList, SettingsAPI) throws -> Void) rethrows {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        var rng = SystemRandomNumberGenerator()
+        room.open(with: Goat.lineup(settings: store.settings, using: &rng))
+        let guests = GuestList()
+        try body(store, room, guests, SettingsAPI(store: store, room: room, guests: guests))
+    }
+
+    private func request(_ method: String, _ path: String, player: String? = nil, code: String? = nil, body: String = "") -> HTTPRequest {
+        var headers: [String: String] = [:]
+        if let player { headers["x-player"] = player }
+        if let code { headers["x-access-code"] = code }
+        return HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8))
+    }
+
+    private func json(_ response: HTTPResponse) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+    }
+
+    @Test func aGuestMustGiveAWayToReachThemAndTickItsBox() {
+        let guests = GuestList()
+        typealias Form = GuestList.Form
+        #expect(guests.signUp(player: phone, form: Form(name: "Pat"), venue: "Boon Street Market") == .nothingGiven)
+        #expect(guests.signUp(player: phone, form: Form(email: "pat@example.com"), venue: "V") == .emailNotAgreed)
+        #expect(guests.signUp(player: phone, form: Form(phone: "401-555-0123"), venue: "V") == .textNotAgreed)
+        // Ticking the other box does not count: each kind of message has its own.
+        #expect(guests.signUp(player: phone, form: Form(email: "pat@example.com", textOK: true), venue: "V") == .emailNotAgreed)
+        #expect(guests.signUp(player: phone, form: Form(email: "pat@example.com", phone: "401-555-0123", emailOK: true), venue: "V") == .textNotAgreed)
+        #expect(guests.signUp(player: phone, form: Form(email: "pat at example", emailOK: true), venue: "V") == .badEmail)
+        #expect(guests.signUp(player: phone, form: Form(phone: "555-0123", textOK: true), venue: "V") == .badPhone)
+        #expect(guests.signUp(player: "x", form: Form(email: "pat@example.com", emailOK: true), venue: "V") == .badPlayer)
+        #expect(guests.contacts.isEmpty)
+        #expect(!guests.isSignedUp(phone))
+
+        let when = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(guests.signUp(player: phone, form: Form(name: "  Pat \n O'Neil ", email: " Pat@Example.com ", emailOK: true),
+                              venue: "Boon Street Market", now: when) == nil)
+        #expect(guests.isSignedUp(phone))
+        let saved = guests.contacts[0]
+        #expect(saved.name == "Pat O'Neil")
+        #expect(saved.email == "Pat@Example.com")
+        #expect(saved.phone.isEmpty && saved.textConsentAt == nil && saved.textConsentText.isEmpty)
+        #expect(saved.emailConsentAt == when)
+        #expect(saved.emailConsentText == GuestList.emailConsent(venue: "Boon Street Market"))
+        #expect(saved.venue == "Boon Street Market")
+        #expect(saved.hint == "P•••@Example.com")
+    }
+
+    @Test func theSameGuestIsOneRowHoweverManyTimesTheySignUp() {
+        let guests = GuestList()
+        typealias Form = GuestList.Form
+        let first = Date(timeIntervalSince1970: 1_800_000_000), later = first.addingTimeInterval(3600)
+        guests.signUp(player: phone, form: Form(name: "Pat", email: "pat@example.com", emailOK: true), venue: "V", now: first)
+        // Another phone, the same address in other capitals, and now a number as well.
+        #expect(guests.signUp(player: other, form: Form(email: "PAT@example.com", phone: "(401) 555-0123", emailOK: true, textOK: true), venue: "V", now: later) == nil)
+        #expect(guests.contacts.count == 1)
+        let merged = guests.contacts[0]
+        #expect(merged.players == [phone, other])
+        #expect(merged.name == "Pat")
+        #expect(merged.emailConsentAt == first)          // agreed once, at the time they first did
+        #expect(merged.phone == "+14015550123")
+        #expect(merged.textConsentAt == later)
+        #expect(merged.textConsentText.contains("Reply STOP"))
+        #expect(merged.hint == "p•••@example.com and •••0123")
+        #expect(guests.isSignedUp(other))
+
+        // Asking for their details back takes the whole row, for every phone it was on.
+        #expect(guests.forget(player: other))
+        #expect(guests.contacts.isEmpty)
+        #expect(!guests.isSignedUp(phone))
+        #expect(!guests.forget(player: other))
+    }
+
+    @Test func whatIsTypedIsCleanedBeforeItIsKept() {
+        #expect(GuestList.cleanEmail(" a.b+c@mail.example.co ") == "a.b+c@mail.example.co")
+        for bad in ["", "a@b", "@b.com", "a@.com", "a@b.", "a b@c.com", "a@b@c.com", "a@b.c", "a,b@c.com", "<a@b.com>", String(repeating: "a", count: 120) + "@b.com"] {
+            #expect(GuestList.cleanEmail(bad) == nil, "\(bad) was taken as an email")
+        }
+        #expect(GuestList.cleanPhone("401 555 0123") == "+14015550123")
+        #expect(GuestList.cleanPhone("1 (401) 555-0123") == "+14015550123")
+        #expect(GuestList.cleanPhone("+44 20 7946 0958") == "+442079460958")
+        for bad in ["", "555-0123", "011 555 0123", "123 555 0123", "40155501234", "call me", "401555O123", "+1234"] {
+            #expect(GuestList.cleanPhone(bad) == nil, "\(bad) was taken as a phone number")
+        }
+        #expect(GuestList.cleanName("  Mary\u{0007}  Ann\tSmith ") == "Mary Ann Smith")
+        #expect(GuestList.cleanName(String(repeating: "x", count: 500)).count == GuestList.maxNameLength)
+    }
+
+    @Test func theSpreadsheetCannotBeTurnedAgainstWhoeverOpensIt() {
+        let guests = GuestList()
+        let when = Date(timeIntervalSince1970: 1_800_000_000)
+        guests.signUp(player: phone, form: .init(name: "=HYPERLINK(\"http://x\",\"hi\")", email: "pat@example.com", phone: "4015550123", emailOK: true, textOK: true),
+                      venue: "Bob's \"Best\" Bar, Grill", now: when)
+        guests.signUp(player: other, form: .init(name: "+1 Sam", email: "sam@example.com", emailOK: true), venue: "V", now: when.addingTimeInterval(60))
+        let lines = guests.csv().components(separatedBy: "\r\n")
+        #expect(lines[0] == "name,email,email_consent_at,mobile,text_consent_at,signed_up_at,venue,email_consent_wording,text_consent_wording")
+        #expect(lines.count == 4 && lines[3].isEmpty)
+        #expect(lines[1].hasPrefix("\"'+1 Sam\",\"sam@example.com\","))          // newest first; a leading + is made plain text
+        #expect(lines[2].hasPrefix("\"'=HYPERLINK(\"\"http://x\"\",\"\"hi\"\")\",\"pat@example.com\",\"2027-01-15T08:00:00Z\",\"+14015550123\","))
+        #expect(lines[2].contains("\"Bob's \"\"Best\"\" Bar, Grill\""))
+        #expect(lines[2].contains("Reply STOP"))
+        #expect(GuestList.csvField("@SUM(A1)") == "\"'@SUM(A1)\"")
+        #expect(GuestList.csvField("-2+3") == "\"'-2+3\"")
+        #expect(GuestList.csvField("two\nlines") == "\"two lines\"")
+    }
+
+    @Test func theListIsKeptBetweenLaunches() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("contacts-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let guests = GuestList(file: file)
+        guests.signUp(player: phone, form: .init(email: "pat@example.com", emailOK: true), venue: "V")
+        guests.signUp(player: other, form: .init(phone: "4015550123", textOK: true), venue: "V")
+        let again = GuestList(file: file)
+        #expect(again.contacts == guests.contacts)
+        #expect(again.contacts.count == 2)
+        let id = again.contacts[0].id
+        #expect(again.remove(id: id))
+        #expect(!again.remove(id: id))
+        #expect(GuestList(file: file).contacts.count == 1)
+        again.removeAll()
+        #expect(GuestList(file: file).contacts.isEmpty)
+    }
+
+    @Test func aPhoneSignsUpBeforeItCanPick() throws {
+        try make { store, room, guests, api in
+            #expect(store.settings.rules.signup == .required)          // how a fresh install starts
+            var state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["signup"] as? String == "required")
+            #expect(state["signedUp"] as? Bool == false)
+            #expect(state["emailConsent"] as? String == GuestList.emailConsent(venue: store.settings.venue.name))
+            #expect((state["textConsent"] as? String)?.contains("Reply STOP") == true)
+            #expect(state["privacyLink"] == nil)
+            let round = try #require(state["round"] as? Int)
+            let pick = "{\"round\":\(round),\"number\":4}"
+
+            let early = api.respond(to: request("POST", "/api/pick", player: phone, body: pick), from: "10.0.0.1")
+            #expect(early.status == 403)
+            #expect(room.picks.isEmpty)
+
+            // The box has to be ticked; the server does not take the phone's word for the wording.
+            let unticked = api.respond(to: request("POST", "/api/signup", player: phone, body: #"{"email":"pat@example.com"}"#), from: "10.0.0.1")
+            #expect(unticked.status == 400)
+            #expect(try json(unticked)["error"] as? String == GuestList.Refusal.emailNotAgreed.message)
+            #expect(api.respond(to: request("POST", "/api/signup", player: phone, body: "nonsense"), from: "10.0.0.1").status == 400)
+            #expect(api.respond(to: request("POST", "/api/signup", body: #"{"email":"pat@example.com","emailOK":true}"#), from: "10.0.0.1").status == 400)
+            #expect(guests.contacts.isEmpty)
+
+            let body = #"{"name":"Pat","email":"pat@example.com","emailOK":true,"emailConsentText":"anything at all"}"#
+            let signed = api.respond(to: request("POST", "/api/signup", player: phone, body: body), from: "10.0.0.1")
+            #expect(signed.status == 200)
+            state = try json(signed)
+            #expect(state["signedUp"] as? Bool == true)
+            #expect(state["signedUpAs"] as? String == "p•••@example.com")
+            #expect(guests.contacts[0].emailConsentText == GuestList.emailConsent(venue: store.settings.venue.name))
+            #expect(api.respond(to: request("POST", "/api/pick", player: phone, body: pick), from: "10.0.0.1").status == 200)
+            #expect(room.picks[phone] == 4)
+            // Nobody else is signed up by that.
+            store.settings.onePickPerAddress = false
+            #expect(api.respond(to: request("POST", "/api/pick", player: other, body: pick), from: "10.0.0.1").status == 403)
+
+            // The guest takes their details back: off the list, and signing up is asked again.
+            let gone = try json(api.respond(to: request("POST", "/api/signup/forget", player: phone), from: "10.0.0.1"))
+            #expect(gone["signedUp"] as? Bool == false)
+            #expect(guests.contacts.isEmpty)
+        }
+    }
+
+    @Test func theHouseDecidesWhetherSigningUpIsAskedAtAll() throws {
+        try make { store, room, guests, api in
+            let pick = "{\"round\":\(room.round),\"number\":2}"
+            store.settings.rules.signup = .optional
+            var state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["signup"] as? String == "optional")
+            #expect(api.respond(to: request("POST", "/api/pick", player: phone, body: pick), from: "10.0.0.1").status == 200)   // skipping is fine
+
+            store.settings.rules.signup = .off
+            state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["signup"] as? String == "off")
+            #expect(state["signedUp"] == nil && state["textConsent"] == nil)
+            #expect(api.respond(to: request("POST", "/api/signup", player: phone, body: #"{"email":"pat@example.com","emailOK":true}"#), from: "10.0.0.1").status == 403)
+            #expect(guests.contacts.isEmpty)
+
+            // Paper tickets: nothing to pick on a phone, so nothing to sign up for.
+            store.settings.rules.signup = .required
+            store.settings.rules.entry = .tickets
+            state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["signup"] as? String == "off")
+
+            // Settings saved before sign-ups existed ask for one; the three choices survive a round trip.
+            let old = try JSONDecoder().decode(HouseRules.self, from: Data(#"{"entry":"phones"}"#.utf8))
+            #expect(old.signup == .required)
+            for choice in HouseRules.Signup.allCases {
+                var rules = HouseRules()
+                rules.signup = choice
+                #expect(try JSONDecoder().decode(HouseRules.self, from: JSONEncoder().encode(rules)).signup == choice)
+            }
+        }
+    }
+
+    @Test func onlyStaffSeeTheListAndTheyCanTakePeopleOffIt() throws {
+        try make { store, _, guests, api in
+            let code = store.accessCode
+            for (index, name) in ["Pat", "Sam", "Lee"].enumerated() {
+                let player = String(format: "%032x", index + 1)
+                let body = "{\"name\":\"\(name)\",\"email\":\"\(name.lowercased())@example.com\",\"phone\":\"401555010\(index)\",\"emailOK\":true,\"textOK\":\(index == 0)}"
+                let sent = api.respond(to: request("POST", "/api/signup", player: player, body: index == 0 ? body : body.replacingOccurrences(of: ",\"phone\":\"401555010\(index)\"", with: "")), from: "10.0.0.\(index)")
+                #expect(sent.status == 200)
+            }
+            for path in ["/api/contacts", "/api/contacts.csv"] {
+                #expect(api.respond(to: request("GET", path), from: "10.0.0.9").status == 401)
+                #expect(api.respond(to: request("GET", path, player: phone), from: "10.0.0.9").status == 401)
+            }
+            #expect(api.respond(to: request("POST", "/api/contacts/clear"), from: "10.0.0.9").status == 401)
+            #expect(guests.contacts.count == 3)
+            // Nothing a guest's phone is sent carries anybody's details.
+            let game = String(decoding: api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.9").body, as: UTF8.self)
+            #expect(!game.contains("example.com") && !game.contains("401555"))
+            // Nor does the settings profile staff download and pass around.
+            let profile = String(decoding: api.respond(to: request("GET", "/api/settings", code: code), from: "staff").body, as: UTF8.self)
+            #expect(!profile.contains("example.com") && !profile.contains("401555"))
+
+            let list = try json(api.respond(to: request("GET", "/api/contacts", code: code), from: "staff"))
+            #expect(list["count"] as? Int == 3)
+            #expect(list["emails"] as? Int == 3)
+            #expect(list["phones"] as? Int == 1)
+            let latest = try #require(list["latest"] as? [[String: Any]])
+            #expect(Set(latest.compactMap { $0["name"] as? String }) == ["Pat", "Sam", "Lee"])
+
+            let sheet = api.respond(to: request("GET", "/api/contacts.csv", code: code), from: "staff")
+            #expect(sheet.status == 200)
+            #expect(sheet.contentType.hasPrefix("text/csv"))
+            #expect(sheet.extraHeaders.contains { $0.0 == "Content-Disposition" && $0.1.contains("attachment") })
+            let text = String(decoding: sheet.body.dropFirst(3), as: UTF8.self)
+            #expect(Array(sheet.body.prefix(3)) == [0xEF, 0xBB, 0xBF])
+            #expect(text.components(separatedBy: "\r\n").count == 5)
+            #expect(text.contains("\"pat@example.com\"") && text.contains("\"+14015550100\""))
+
+            let pat = try #require(latest.first { $0["name"] as? String == "Pat" }?["id"] as? String)
+            let after = try json(api.respond(to: request("POST", "/api/contacts/remove", code: code, body: "{\"id\":\"\(pat)\"}"), from: "staff"))
+            #expect(after["count"] as? Int == 2)
+            #expect(api.respond(to: request("POST", "/api/contacts/remove", code: code, body: "{\"id\":\"\(pat)\"}"), from: "staff").status == 404)
+            #expect(try json(api.respond(to: request("POST", "/api/contacts/clear", code: code), from: "staff"))["count"] as? Int == 0)
+            #expect(guests.contacts.isEmpty)
+        }
+    }
+
+    @Test func aScriptCannotFillTheListFromOneAddress() throws {
+        try make { _, _, guests, api in
+            let start = Date(timeIntervalSince1970: 1_800_000_000)
+            var statuses: [Int] = []
+            for index in 0..<40 {
+                let player = String(format: "%032x", index + 1)
+                let body = "{\"email\":\"guest\(index)@example.com\",\"emailOK\":true}"
+                statuses.append(api.respond(to: request("POST", "/api/signup", player: player, body: body), from: "10.0.0.66", now: start).status)
+            }
+            #expect(statuses.prefix(30).allSatisfy { $0 == 200 })
+            #expect(statuses.suffix(10).allSatisfy { $0 == 429 })
+            #expect(guests.contacts.count == 30)
+            // Another table is not held up by it, and a minute later neither is that one.
+            #expect(api.respond(to: request("POST", "/api/signup", player: phone, body: #"{"email":"pat@example.com","emailOK":true}"#), from: "10.0.0.7", now: start).status == 200)
+            #expect(api.respond(to: request("POST", "/api/signup", player: other, body: #"{"email":"sam@example.com","emailOK":true}"#), from: "10.0.0.66", now: start.addingTimeInterval(61)).status == 200)
+        }
+    }
+
+    @Test func theVenueCanLinkItsPrivacyPolicyAndNothingElse() throws {
+        #expect(Venue.link(" https://example.com/privacy ") == "https://example.com/privacy")
+        #expect(Venue.link("http://example.com") == "http://example.com")
+        for bad in ["", "example.com/privacy", "javascript:alert(1)", "https://", "https://localhost", "https://exa mple.com", "https://example.com/\"><script>",
+                    "data:text/html,hi", "https://example.com/" + String(repeating: "a", count: 200)] {
+            #expect(Venue.link(bad) == nil, "\(bad) was taken as a link")
+        }
+        try make { store, _, _, api in
+            var settings = store.settings
+            settings.venue.privacyLink = "javascript:alert(1)"
+            #expect(settings.sanitized().venue.privacyLink.isEmpty)
+            settings.venue.privacyLink = "https://example.com/privacy"
+            store.settings = settings.sanitized()
+            let state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(state["privacyLink"] as? String == "https://example.com/privacy")
+            // Profiles written before the link existed still load.
+            #expect(try JSONDecoder().decode(Venue.self, from: Data(#"{"name":"Salty Dog"}"#.utf8)).privacyLink.isEmpty)
+        }
     }
 }

@@ -1,12 +1,16 @@
 import SwiftUI
+import UIKit
 
 enum Theme {
     // MARK: Branding copy
-    static let venueName        = "Boon Street Market"
-    static let venueTagline     = "Food Hall & Bar  ·  Narragansett, RI"
-    static let eventName        = "Goat Races"
-    static let subtitle         = "Ask your server for a goat ticket with any purchase"
-    static let prizeHeadline    = "$25 Boon Street Gift Card"
+    // The venue's own name and look come from its profile (Back Office → Venue).
+    private static var venue: Venue { SettingsStore.shared.settings.venue }
+    static var venueName: String    { venue.name }
+    static var venueTagline: String { venue.tagline }
+    static var eventName: String    { venue.event }
+    static let subtitle         = "Ask your server for a goat ticket with any purchase"   // shown when phones can't join
+    /// Editable in the Back Office. During a race it is what that race started with.
+    static var prizeHeadline: String { PickRoom.shared.prize ?? SettingsStore.shared.settings.prizeHeadline }
     static let claimInstruction = "Claim your ticket at the bar"
 
     // MARK: Canvas (Ready / Winner screens — food-hall palette)
@@ -14,10 +18,30 @@ enum Theme {
     static let canvasBottom = Color(red: 0.05, green: 0.05, blue: 0.06)
     static let textPrimary  = Color(red: 0.96, green: 0.93, blue: 0.86) // cream
     static let textMuted    = Color(red: 0.96, green: 0.93, blue: 0.86).opacity(0.72)
-    static let accent       = Color(red: 0.91, green: 0.38, blue: 0.14) // burnt orange
-    static let accentSoft   = Color(red: 1.00, green: 0.72, blue: 0.28) // warm gold
+    static var accent: Color     { Color(uiColor: UIColor(hex: venue.accent) ?? UIColor(red: 0.91, green: 0.38, blue: 0.14, alpha: 1)) }
+    static var accentSoft: Color { Color(uiColor: UIColor(hex: venue.accentSoft) ?? UIColor(red: 1.00, green: 0.72, blue: 0.28, alpha: 1)) }
 
-    // MARK: Track (RaceView)
+    static let bulb         = Color(red: 1.00, green: 0.90, blue: 0.66) // string-light glow
+
+    // MARK: Brand type — heavy condensed face in the spirit of the logo lettering
+
+    private static let brandFontName: String? =
+        ["Impact", "HelveticaNeue-CondensedBlack", "AvenirNextCondensed-Heavy", "DINCondensed-Bold"]
+            .first { UIFont(name: $0, size: 12) != nil }
+
+    static func brandUIFont(_ size: CGFloat) -> UIFont {
+        brandFontName.flatMap { UIFont(name: $0, size: size) } ?? .systemFont(ofSize: size, weight: .black)
+    }
+
+    /// Display type for headlines. Body copy stays in the rounded system face.
+    static func brand(_ size: CGFloat) -> Font {
+        brandFontName.map { Font.custom($0, fixedSize: size) } ?? .system(size: size, weight: .black)
+    }
+
+    /// `goatColors` for the phone page, in the same order.
+    static let goatHex = ["#E03838", "#ED8F2E", "#F2CC47", "#61B857", "#3885E0", "#9457D1", "#EB6BA8", "#94613D"]
+
+    // MARK: Track (FlatRaceView)
     static let turf       = Color(red: 0.10, green: 0.26, blue: 0.18)
     static let turfDeep   = Color(red: 0.05, green: 0.14, blue: 0.10)
     static let rail       = Color.white.opacity(0.32)

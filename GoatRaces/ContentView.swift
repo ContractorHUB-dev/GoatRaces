@@ -2,34 +2,85 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var coordinator = AppCoordinator()
+    @State private var showSettings = false
+    @Environment(\.scenePhase) private var scenePhase
+    private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    /// Where phones go to pick a goat; nil if they can't (no network, switched off, or a venue on paper tickets).
+    private var joinURL: String? {
+        coordinator.settings.settings.rules.entry == .tickets ? nil : SettingsServer.shared.url
+    }
 
     var body: some View {
         Group {
             switch coordinator.phase {
             case .ready:
-                ReadyView(onStart: coordinator.startRace)
+                ReadyView(goats: coordinator.lineup, numbersHidden: coordinator.numbersHidden,
+                          joinURL: joinURL, wifiName: coordinator.settings.settings.wifiName,
+                          room: coordinator.room, rules: coordinator.settings.settings.rules,
+                          onStart: coordinator.startRace, onSettings: { showSettings = true })
             case .racing(let result):
                 switch coordinator.raceStyle {
                 case .scene3D:
-                    RaceView(result: result) {
+                    RaceView(result: result, goats: coordinator.lineup) {
                         coordinator.raceFinishedAnimating(result: result)
                     }
                 case .flat:
-                    FlatRaceView(result: result) {
+                    FlatRaceView(result: result, goats: coordinator.lineup) {
                         coordinator.raceFinishedAnimating(result: result)
                     }
                 }
             case .winner(let result):
-                WinnerView(result: result, onDismiss: coordinator.returnToReady)
+                WinnerView(result: result, goat: coordinator.lineup[result.winnerIndex],
+                           phoneWinners: joinURL == nil ? nil : coordinator.room.lastWinners,
+                           phoneBackers: coordinator.room.lastBackers,
+                           onDismiss: coordinator.returnToReady)
             }
         }
         .transition(.opacity)
+        .fullScreenCover(isPresented: $showSettings) {
+            SettingsView(store: coordinator.settings)
+        }
+        .onChange(of: coordinator.settings.settings) { old, new in
+            coordinator.settingsChanged(from: old, to: new)
+        }
+        .onReceive(clock) { now in
+            // Races on a schedule start themselves, but never while someone is in the Back Office.
+            if !showSettings { coordinator.tick(now: now) }
+        }
+        .onChange(of: coordinator.settings.webEnabled) { _, _ in
+            SettingsServer.shared.sync()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { SettingsServer.shared.sync() }
+        }
         .task {
             RaceAssets.preload()
+            SettingsServer.shared.sync()
             #if DEBUG
+            // `-showSettings` opens the Back Office (add `-settingsPhone` for its phone-control page).
+            if ProcessInfo.processInfo.arguments.contains("-showSettings") || ProcessInfo.processInfo.arguments.contains("-settingsVenue")
+                || ProcessInfo.processInfo.arguments.contains("-settingsPrize")
+                || UserDefaults.standard.string(forKey: "settingsPlace") != nil
+                || UserDefaults.standard.string(forKey: "settingsCharacter") != nil {
+                showSettings = true
+            }
             // `-autoStartRace` skips the Ready screen so the race can be checked from the command line.
             if ProcessInfo.processInfo.arguments.contains("-autoStartRace"), coordinator.phase == .ready {
                 coordinator.startRace()
+            }
+            // `-autoStartAfter <seconds>` leaves the Ready screen up that long first, so picks can be made.
+            let delay = UserDefaults.standard.double(forKey: "autoStartAfter")
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                if coordinator.phase == .ready { coordinator.startRace() }
+            }
+            // `-showWinner` jumps straight to the Winner screen of a freshly simulated race.
+            if ProcessInfo.processInfo.arguments.contains("-showWinner"), coordinator.phase == .ready {
+                coordinator.startRace()
+                if case .racing(let result) = coordinator.phase {
+                    coordinator.raceFinishedAnimating(result: result)
+                }
             }
             #endif
         }

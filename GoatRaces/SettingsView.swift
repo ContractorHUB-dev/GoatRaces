@@ -1,0 +1,649 @@
+import SwiftUI
+
+/// Staff settings. Opened with Play/Pause on the Ready screen; Menu/Back closes it.
+struct SettingsView: View {
+    @Bindable var store: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var showPhone = ProcessInfo.processInfo.arguments.contains("-settingsPhone")
+    /// `-settingsCharacter <id>` opens one character's page (for checking it from the command line).
+    @State private var deepLink = UserDefaults.standard.string(forKey: "settingsCharacter")
+    @State private var showVenue = ProcessInfo.processInfo.arguments.contains("-settingsVenue")
+    @State private var showPrize = ProcessInfo.processInfo.arguments.contains("-settingsPrize")
+    /// Debug: `-settingsPlace <spot id>` opens the Back Office on that spot of the course.
+    @State private var showPlace = UserDefaults.standard.string(forKey: "settingsPlace").flatMap(Scenery.spot) != nil
+
+    var body: some View {
+        ZStack {
+            // tvOS presents a cover see-through; the Ready screen must not show behind the settings.
+            SettingsBackdrop()
+            content
+        }
+    }
+
+    private var content: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        showPhone = true
+                    } label: {
+                        LabeledContent("Change settings from a phone", value: store.webEnabled ? "On" : "Off")
+                    }
+                } footer: {
+                    Text("Everything on this screen, as a web page on the bar's Wi-Fi. Easier for typing names and lines, and where coupons are redeemed.")
+                }
+
+                Section {
+                    NavigationLink {
+                        VenueView(store: store)
+                    } label: {
+                        LabeledContent("Venue", value: store.settings.venue.name)
+                    }
+                } footer: {
+                    Text("Whose place this is: the name, logo and colours on every screen, how rough the jokes are, and setting the app up for a different venue.")
+                }
+
+                Section {
+                    Picker("Who can pick a goat", selection: rule(\.entry)) {
+                        ForEach(HouseRules.Entry.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                    if store.settings.rules.entry == .code {
+                        LabeledContent("The code servers hand out", value: store.settings.rules.entryCode)
+                        Button("Make a new code") {
+                            store.settings.rules.entryCode = HouseRules.newEntryCode()
+                        }
+                    }
+                    Picker("Who gets the prize", selection: rule(\.prizesPerRace)) {
+                        ForEach(HouseRules.prizeChoices, id: \.self) { Text(HouseRules.prizeLabel($0)).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                    Picker("Coupons are good for", selection: rule(\.couponHours)) {
+                        ForEach(HouseRules.couponHourChoices, id: \.self) { Text(HouseRules.couponLabel($0)).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                    Picker("Before picking, guests", selection: rule(\.signup)) {
+                        ForEach(HouseRules.Signup.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                    LabeledContent("Guests signed up", value: "\(GuestList.shared.contacts.count)")
+                    Picker("A race lasts", selection: rule(\.raceSeconds)) {
+                        ForEach(HouseRules.lengthChoices, id: \.self) { Text(HouseRules.lengthLabel($0)).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                    Picker("Races start", selection: rule(\.raceEveryMinutes)) {
+                        ForEach(HouseRules.scheduleChoices, id: \.self) { Text(HouseRules.scheduleLabel($0)).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                } header: {
+                    Text("House rules")
+                } footer: {
+                    Text("How this place runs the game. With a code, guests type it once before they can pick, so staff decide who is in (say, with a purchase). On a schedule, the start screen counts down and the race goes on its own; Start still works. Signing up means an email or mobile number and a ticked box agreeing to hear from you; the list is downloaded from the phone page.")
+                }
+
+                Section {
+                    ForEach(store.settings.everyone) { character in
+                        Picker(character.name, selection: odds(character.id)) {
+                            ForEach(RaceSettings.Odds.allCases) { option in
+                                Text(option.label).tag(option)
+                            }
+                        }
+                        .pickerStyle(.navigationLink)   // the default on tvOS is a bar of choices with no name on it
+                    }
+                } header: {
+                    Text("Rig the goats")
+                } footer: {
+                    Text("The rig follows the character, not the ticket number. While anything here is not Fair, numbers are dealt to the goats when the race starts, so every ticket still has the same one-in-eight chance.")
+                }
+
+                Section {
+                    ForEach(store.settings.everyone) { character in
+                        NavigationLink {
+                            CharacterView(store: store, id: character.id)
+                        } label: {
+                            LabeledContent(character.name, value: "\(character.names.count) goat names")
+                        }
+                    }
+                    if store.settings.cast.count < RaceSettings.maxCast {
+                        Button("Add a character") { store.addCharacter() }
+                    }
+                } header: {
+                    Text("The cast")
+                } footer: {
+                    Text("Every character gets a goat in each race; the randoms fill the other lanes. With more than eight characters, eight are drawn for each race.")
+                }
+
+                Section {
+                    ForEach(Scenery.spots) { spot in
+                        NavigationLink {
+                            PlaceView(store: store, spot: spot)
+                        } label: {
+                            LabeledContent(spot.label, value: Scenery.summary(of: spot, in: store.settings))
+                        }
+                    }
+                } header: {
+                    Text("Scenery")
+                } footer: {
+                    Text("The eight spots the goats run past, from the start to the finish. Choose what kind of building stands on each, or leave it empty, and put your own lettering on its sign.")
+                }
+
+                Section {
+                    NavigationLink {
+                        CouponsView(room: .shared)
+                    } label: {
+                        LabeledContent("Coupons to redeem", value: "\(PickRoom.shared.unredeemed.count)")
+                    }
+                    TextField("Wi-Fi name to show by the QR code", text: $store.settings.wifiName)
+                    Toggle("One pick per phone", isOn: $store.settings.onePickPerAddress)
+                } header: {
+                    Text("Picking goats")
+                } footer: {
+                    Text("Guests scan the code on the start screen and pick a goat; winners get a coupon for the prize on their phone. \"One pick per phone\" goes by network address, so nobody can back all eight from one phone. Turn it off if only one guest at a time is able to pick.")
+                }
+
+                Section("The show") {
+                    Toggle("Heckling during the race", isOn: $store.settings.heckling)
+                    NavigationLink {
+                        PrizeView(store: store)
+                    } label: {
+                        LabeledContent("Prize", value: store.settings.prizeHeadline)
+                    }
+                }
+
+                Section {
+                    Button("Reset everything to \(Venue.houseName)'s cast and settings", role: .destructive) {
+                        store.settings = RaceSettings()
+                    }
+                    Button("Done") { dismiss() }
+                }
+            }
+            .navigationTitle("Back Office")
+            .navigationDestination(isPresented: $showPhone) {
+                PhoneControlView(store: store, server: .shared)
+            }
+            .navigationDestination(isPresented: $showPlace) {
+                if let spot = UserDefaults.standard.string(forKey: "settingsPlace").flatMap(Scenery.spot) {
+                    PlaceView(store: store, spot: spot)
+                }
+            }
+            .navigationDestination(isPresented: $showPrize) {
+                PrizeView(store: store)
+            }
+            .navigationDestination(isPresented: $showVenue) {
+                VenueView(store: store)
+            }
+            .navigationDestination(item: $deepLink) { id in
+                CharacterView(store: store, id: id)
+            }
+        }
+    }
+
+    private func odds(_ id: String) -> Binding<RaceSettings.Odds> {
+        Binding {
+            store.settings.odds(for: id)
+        } set: { value in
+            store.change(id) { $0.odds = value }
+        }
+    }
+
+    /// A house rule, cleaned up as it is set (choosing "code" makes one if there is none).
+    private func rule<Value>(_ keyPath: WritableKeyPath<HouseRules, Value>) -> Binding<Value> {
+        Binding {
+            store.settings.rules[keyPath: keyPath]
+        } set: { value in
+            var next = store.settings
+            next.rules[keyPath: keyPath] = value
+            store.settings = next.sanitized()
+        }
+    }
+}
+
+private struct SettingsBackdrop: View {
+    var body: some View {
+        Color(red: 0.07, green: 0.07, blue: 0.09).ignoresSafeArea()
+    }
+}
+
+/// Whose place this is, and starting again for a different one.
+private struct VenueView: View {
+    @Bindable var store: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var newName = ""
+
+    /// A line of the venue's text, clipped as it is typed. A name can't be left blank.
+    private func text(_ keyPath: WritableKeyPath<Venue, String>, limit: Int, required: Bool = false) -> Binding<String> {
+        Binding {
+            store.settings.venue[keyPath: keyPath]
+        } set: { value in
+            let clipped = RaceSettings.clip(value, to: limit)
+            if clipped == nil, required { return }
+            var next = store.settings
+            next.venue[keyPath: keyPath] = clipped ?? ""
+            store.settings = next.sanitized()
+        }
+    }
+
+    private var palette: Binding<String> {
+        Binding {
+            store.settings.venue.palette?.id ?? "custom"
+        } set: { id in
+            guard let chosen = Venue.palettes.first(where: { $0.id == id }) else { return }
+            store.settings.venue.accent = chosen.accent
+            store.settings.venue.accentSoft = chosen.accentSoft
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                TextField("Name", text: text(\.name, limit: Venue.maxNameLength, required: true))
+                TextField("Line under the name (kind of place, town)", text: text(\.tagline, limit: Venue.maxTaglineLength))
+                TextField("What the game is called", text: text(\.event, limit: Venue.maxEventLength, required: true))
+            } header: {
+                Text("Name")
+            }
+
+            Section {
+                Picker("Colours", selection: palette) {
+                    ForEach(Venue.palettes) { Text($0.name).tag($0.id) }
+                    if store.settings.venue.palette == nil { Text("Custom (set from a phone)").tag("custom") }
+                }
+                .pickerStyle(.navigationLink)
+                Picker("Logo", selection: $store.settings.venue.logo) {
+                    ForEach(store.settings.venue.logoChoices) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+                HStack(spacing: 40) {
+                    BrandLogo(size: 150)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(store.settings.venue.event.uppercased())
+                            .font(Theme.brand(70))
+                            .foregroundStyle(Theme.accent)
+                        Text(store.settings.venue.tagline)
+                            .foregroundStyle(Theme.accentSoft)
+                    }
+                }
+                .padding(.vertical, 10)
+            } header: {
+                Text("Look")
+            } footer: {
+                Text("To use your own logo, open the Back Office on a phone (\"Change settings from a phone\") and upload it there.")
+            }
+
+            Section {
+                Picker("Jokes", selection: $store.settings.venue.tone) {
+                    ForEach(Venue.Tone.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+            } footer: {
+                Text("\"Keep it clean\" leaves out the names and lines with swearing or drinking jokes in them. Nothing is deleted; switch back and they return.")
+            }
+
+            Section {
+                TextField("The new venue's name", text: $newName)
+                Button("Start over as \(RaceSettings.clip(newName, to: Venue.maxNameLength) ?? "…")", role: .destructive) {
+                    guard let name = RaceSettings.clip(newName, to: Venue.maxNameLength) else { return }
+                    store.settings = RaceSettings.newVenue(named: name)
+                    newName = ""
+                }
+                .disabled(RaceSettings.clip(newName, to: Venue.maxNameLength) == nil)
+            } header: {
+                Text("Set up for a different venue")
+            } footer: {
+                Text("Replaces everything with a clean slate under the new name: no cast yet (generic goats fill the lanes until you add your own people), generic signs on the course, a sign-style logo made from the name, jokes kept clean. Coupons already won are not touched.")
+            }
+        }
+        .navigationTitle("Venue")
+    }
+}
+
+/// One of the buildings along the course: on or off, and what its sign says.
+/// Tonight's prize: pick one from the list, or type a new one.
+private struct PrizeView: View {
+    @Bindable var store: SettingsStore
+    @State private var typed = ""
+
+    private func isCurrent(_ prize: String) -> Bool {
+        prize.caseInsensitiveCompare(store.settings.prizeHeadline) == .orderedSame
+    }
+
+    private func add() {
+        guard RaceSettings.clip(typed, to: RaceSettings.maxPrizeLength) != nil else { return }
+        var next = store.settings
+        next.choosePrize(typed, keep: true)
+        store.settings = next.sanitized()
+        typed = ""
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.settings.prizeChoices, id: \.self) { prize in
+                    Button {
+                        store.settings.choosePrize(prize)
+                    } label: {
+                        HStack {
+                            Text(prize)
+                            Spacer()
+                            if isCurrent(prize) { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            } header: {
+                Text("What the next race is for")
+            } footer: {
+                Text("On the start screen, on guests' phones and on the coupon. A change made during a race counts from the next race.")
+            }
+            Section {
+                TextField("Type a new prize", text: $typed)
+                    .onSubmit(add)
+                if RaceSettings.clip(typed, to: RaceSettings.maxPrizeLength) != nil {
+                    Button("Use \"\(RaceSettings.clip(typed, to: RaceSettings.maxPrizeLength) ?? "")\" and keep it on the list", action: add)
+                }
+            } header: {
+                Text("A different prize")
+            }
+            if !store.settings.prizes.isEmpty {
+                Section("Take off the list") {
+                    ForEach(store.settings.prizes, id: \.self) { prize in
+                        Button("Remove \(prize)", role: .destructive) {
+                            store.settings.removePrize(prize)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Prize")
+    }
+}
+
+/// One spot on the course: what stands there, and what its sign says.
+private struct PlaceView: View {
+    @Bindable var store: SettingsStore
+    let spot: Scenery.Spot
+
+    private var kind: Scenery.Kind? { Scenery.kind(at: spot, in: store.settings) }
+
+    /// "" is an empty lot.
+    private var building: Binding<String> {
+        Binding {
+            kind?.id ?? ""
+        } set: { id in
+            var next = store.settings
+            Scenery.stand(id.isEmpty ? nil : id, on: spot, in: &next)
+            store.settings = next.sanitized()
+        }
+    }
+
+    private func sign(_ keyPath: WritableKeyPath<Venue.Sign, String>, limit: Int) -> Binding<String> {
+        Binding {
+            store.settings.venue.signs[spot.id]?[keyPath: keyPath] ?? ""
+        } set: { value in
+            var sign = store.settings.venue.signs[spot.id] ?? Venue.Sign()
+            sign[keyPath: keyPath] = RaceSettings.clip(value, to: limit) ?? ""
+            store.settings.venue.signs[spot.id] = sign.title.isEmpty && sign.subtitle.isEmpty ? nil : sign
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("Building", selection: building) {
+                    ForEach(Scenery.choices(for: spot)) { Text($0.label).tag($0.id) }
+                    Text("Nothing (an empty lot)").tag("")
+                }
+                .pickerStyle(.navigationLink)
+            } footer: {
+                Text(spot.ground == .water ? "Anything but the beach bar gets a deck on pilings to stand on."
+                     : spot.ground == .finish ? "The market hall carries your logo and name. Any other building here gets your name on its sign."
+                     : "Any kind of building can stand here.")
+            }
+            if let kind, kind.hasSign {
+                let standing = Scenery.standingLettering(for: kind, at: spot, in: store.settings)
+                Section {
+                    TextField("Sign (blank for \(standing.title))", text: sign(\.title, limit: Venue.maxSignTitle))
+                    TextField("Small print (blank for \(standing.subtitle))", text: sign(\.subtitle, limit: Venue.maxSignSubtitle))
+                } header: {
+                    Text("What the sign says")
+                } footer: {
+                    Text("A neighbour, a sister restaurant, a sponsor, a joke.")
+                }
+            }
+        }
+        .navigationTitle(spot.label)
+    }
+}
+
+/// One member of the cast: who they are, how their goat looks and moves, and what is said about them.
+private struct CharacterView: View {
+    @Bindable var store: SettingsStore
+    let id: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var draftName = ""
+
+    private var character: GoatCharacter {
+        store.settings.character(id) ?? GoatCharacter(id: id, name: "")
+    }
+
+    private func bind<Value>(_ keyPath: WritableKeyPath<GoatCharacter, Value>) -> Binding<Value> {
+        Binding {
+            character[keyPath: keyPath]
+        } set: { value in
+            store.change(id) { $0[keyPath: keyPath] = value }
+        }
+    }
+
+    private func lines(_ moment: RaceCommentary.Moment) -> Binding<[String]> {
+        Binding {
+            character.lines[moment.rawValue] ?? []
+        } set: { value in
+            store.change(id) { $0.lines[moment.rawValue] = value }
+        }
+    }
+
+    var body: some View {
+        List {
+            if !character.isRandoms {
+                Section {
+                    TextField("Name", text: $draftName)
+                        .onSubmit {
+                            store.change(id) { $0.name = draftName }
+                            draftName = character.name
+                        }
+                } header: {
+                    Text("Who")
+                } footer: {
+                    Text("Their lines follow the name: wherever a line says {who}, this is what's shown.")
+                }
+            }
+
+            Section("Their goat") {
+                Picker("Wears", selection: bind(\.costume)) {
+                    ForEach(GoatCharacter.Costume.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+                Picker("Runs", selection: bind(\.gait)) {
+                    ForEach(GoatCharacter.Gait.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+                Picker("Gets picked on", selection: bind(\.heckle)) {
+                    Text("Like anyone else").tag(1)
+                    Text("Twice as much").tag(2)
+                    Text("Three times as much").tag(3)
+                }
+                .pickerStyle(.navigationLink)
+            }
+
+            Section {
+                link("Goat names", bind(\.names), limit: RaceSettings.maxNameLength,
+                     note: "The names their goat can run under. One is drawn for each race.")
+                link("Taglines", bind(\.taglines), limit: RaceSettings.maxTaglineLength,
+                     note: "Shown under the name on the Ready screen. One is drawn for each race.")
+                ForEach(RaceCommentary.Moment.allCases, id: \.self) { moment in
+                    link("Lines: \(moment.label)", lines(moment), limit: RaceSettings.maxLineLength,
+                         note: "{who} is the character's name; {name} is the name their goat is running under. With no lines here, the randoms' lines are used.")
+                }
+            } header: {
+                Text("Words")
+            }
+
+            if !character.isRandoms {
+                Section {
+                    Button("Delete \(character.name)", role: .destructive) {
+                        store.removeCharacter(id)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle(character.name)
+        .onAppear { draftName = character.name }
+    }
+
+    private func link(_ title: String, _ items: Binding<[String]>, limit: Int, note: String) -> some View {
+        NavigationLink {
+            StringListView(title: title, note: note, limit: limit, items: items)
+        } label: {
+            LabeledContent(title, value: "\(items.wrappedValue.count)")
+        }
+    }
+}
+
+/// Coupons guests have won and not yet used. Select one to redeem it.
+private struct CouponsView: View {
+    let room: PickRoom
+
+    var body: some View {
+        List {
+            Section {
+                if room.unredeemed.isEmpty {
+                    Text("Nothing to redeem.")
+                }
+                ForEach(room.unredeemed) { coupon in
+                    Button {
+                        _ = room.redeem(code: coupon.code)
+                    } label: {
+                        HStack(spacing: 30) {
+                            Text(coupon.code)
+                                .font(.system(size: 34, weight: .black, design: .monospaced))
+                            VStack(alignment: .leading) {
+                                Text(coupon.prize)
+                                Text("#\(coupon.goatNumber) \(coupon.goatName) · \(coupon.issuedAt.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("Redeem")
+                        }
+                    }
+                }
+            } footer: {
+                Text("Match the code on the guest's phone, then select it here. Their phone flips to Redeemed, so a screenshot can't be used twice. Coupons nobody claims are dropped after \(PickRoom.keepDays) days.")
+            }
+        }
+        .navigationTitle("Coupons to redeem")
+    }
+}
+
+/// A list of short texts: add one, or select one to delete it.
+private struct StringListView: View {
+    let title: String
+    let note: String
+    let limit: Int
+    @Binding var items: [String]
+    @State private var draft = ""
+
+    var body: some View {
+        List {
+            Section {
+                TextField("Add", text: $draft)
+                    .onSubmit(add)
+            } footer: {
+                Text("\(note) Up to \(limit) characters.")
+            }
+
+            if !items.isEmpty {
+                Section("Select one to delete it") {
+                    ForEach(items, id: \.self) { item in
+                        Button {
+                            items.removeAll { $0 == item }
+                        } label: {
+                            HStack {
+                                Text(item)
+                                Spacer()
+                                Image(systemName: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(title)
+    }
+
+    private func add() {
+        let text = RaceSettings.clip(draft, to: limit)
+        draft = ""
+        guard let text else { return }
+        items.append(text)   // the store cleans up: a duplicate is dropped again
+    }
+}
+
+/// Where to point a phone, and the code it needs.
+private struct PhoneControlView: View {
+    @Bindable var store: SettingsStore
+    let server: SettingsServer
+    private var url: String? { server.url }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 70) {
+            List {
+                Section {
+                    Toggle("Phones can connect", isOn: $store.webEnabled)
+                    Button("New access code") { store.newAccessCode() }
+                } footer: {
+                    Text("This switch covers both the page guests use to pick a goat and this staff page. Phones have to be on the same Wi-Fi as this Apple TV. A new access code signs out every staff phone that had the old one.")
+                }
+            }
+
+            VStack(spacing: 22) {
+                if !store.webEnabled {
+                    Text("Phones can't connect: no picking goats, no settings page.")
+                        .multilineTextAlignment(.center)
+                        .font(.title3)
+                } else if case .failed(let reason) = server.status {
+                    Text("Couldn't start: \(reason)")
+                        .font(.title3)
+                        .multilineTextAlignment(.center)
+                } else if let url {
+                    if let code = QRCode.image(for: "\(url)/office#\(store.accessCode)") {
+                        Image(uiImage: code)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 330, height: 330)
+                            .padding(16)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                    }
+                    Text("Scan it, or open")
+                        .foregroundStyle(.secondary)
+                    Text("\(url)/office")
+                        .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Text("Access code")
+                        .foregroundStyle(.secondary)
+                    Text(store.accessCode)
+                        .font(.system(size: 62, weight: .black, design: .monospaced))
+                        .tracking(8)
+                } else {
+                    Text("This Apple TV isn't on a network.")
+                        .font(.title3)
+                }
+            }
+            .frame(width: 700)
+            .padding(.top, 30)
+        }
+        .navigationTitle("Phone control")
+        .onAppear { server.sync() }
+    }
+}

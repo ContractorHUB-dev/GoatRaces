@@ -3,14 +3,16 @@ import SwiftUI
 /// The original flat 2D lane view. Kept as a fallback for `RaceStyle.flat`.
 struct FlatRaceView: View {
     let result: RaceResult
+    let goats: [Goat]
     let onFinished: () -> Void
 
     @State private var positions: [Int]
     @State private var currentFace: Int = 0
     @State private var rollIndex: Int = -1
 
-    init(result: RaceResult, onFinished: @escaping () -> Void) {
+    init(result: RaceResult, goats: [Goat], onFinished: @escaping () -> Void) {
         self.result = result
+        self.goats = goats
         self.onFinished = onFinished
         _positions = State(initialValue: Array(repeating: 0, count: result.config.goatCount))
     }
@@ -55,10 +57,10 @@ struct FlatRaceView: View {
 
     private var track: some View {
         GeometryReader { geo in
-            let laneCount = CGFloat(Goat.roster.count)
+            let laneCount = CGFloat(goats.count)
             let laneHeight = max(40, (geo.size.height - 70) / laneCount)
             VStack(spacing: 10) {
-                ForEach(Array(Goat.roster.enumerated()), id: \.offset) { pair in
+                ForEach(Array(goats.enumerated()), id: \.offset) { pair in
                     LaneView(
                         goat: pair.element,
                         position: positions[pair.offset],

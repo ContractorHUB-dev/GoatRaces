@@ -1,63 +1,157 @@
 import SwiftUI
 
 struct ReadyView: View {
+    let goats: [Goat]
+    /// A rig is on: numbers are dealt at the off, so they are covered here.
+    var numbersHidden = false
+    /// Where the QR code sends phones to pick a goat; nil when phones can't connect.
+    var joinURL: String? = nil
+    var wifiName = ""
+    /// Phones picking for this race; nil in previews.
+    var room: PickRoom? = nil
+    var rules = HouseRules()
     let onStart: () -> Void
+    /// Play/Pause on the remote opens the Back Office.
+    var onSettings: () -> Void = {}
     @State private var pulse = false
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Theme.canvasTop, Theme.canvasBottom],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            BrandBackdrop()
 
-            VStack(spacing: 50) {
+            VStack(spacing: 26) {
                 header
-                prizeBanner
-                Spacer(minLength: 0)
-                startButton
-                Spacer(minLength: 0)
-                GoatLineup()
+                if let joinURL {
+                    HStack(alignment: .center, spacing: 60) {
+                        joinPanel(joinURL)
+                            .layoutPriority(1)
+                        VStack(spacing: 26) {
+                            prizeBanner(compact: true)
+                            startButton
+                            countdown
+                        }
+                    }
+                    .padding(.top, 6)
+                    Spacer(minLength: 0)
+                } else {
+                    prizeBanner(compact: false)
+                    Spacer(minLength: 0)
+                    startButton
+                    countdown
+                    Spacer(minLength: 0)
+                }
+                GoatLineup(goats: goats, numbersHidden: numbersHidden, room: joinURL == nil ? nil : room)
             }
             .padding(.horizontal, 80)
-            .padding(.vertical, 60)
+            .padding(.top, joinURL == nil ? 84 : 70)
+            .padding(.bottom, 30)
         }
         .onAppear { pulse = true }
+        .onPlayPauseCommand(perform: onSettings)
     }
 
     private var header: some View {
-        VStack(spacing: 14) {
-            Text(Theme.venueName.uppercased())
-                .font(.system(size: 36, weight: .bold, design: .rounded))
-                .tracking(8)
-                .foregroundStyle(Theme.accentSoft)
-
-            Text(Theme.eventName)
-                .font(.system(size: 180, weight: .black, design: .rounded))
-                .foregroundStyle(Theme.textPrimary)
-                .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
-
-            Text(Theme.venueTagline)
-                .font(.system(size: 30, weight: .medium, design: .rounded))
-                .foregroundStyle(Theme.textMuted)
+        let big = joinURL == nil
+        return HStack(spacing: big ? 48 : 40) {
+            BrandLogo(size: big ? 250 : 190)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Theme.eventName.uppercased())
+                    .font(Theme.brand(big ? 214 : 164))
+                    .tracking(4)
+                    .foregroundStyle(Theme.textPrimary)
+                    .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
+                Text(Theme.venueTagline)
+                    .font(.system(size: big ? 30 : 26, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.leading, 6)
+            }
         }
     }
 
-    private var prizeBanner: some View {
+    /// The way in: scan, pick a goat, and the coupon lands on your phone if it wins.
+    private func joinPanel(_ url: String) -> some View {
+        HStack(spacing: 36) {
+            if let code = QRCode.image(for: url) {
+                Image(uiImage: code)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 280, height: 280)
+                    .padding(14)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Text("PICK YOUR GOAT")
+                    .font(Theme.brand(72))
+                    .tracking(2)
+                    .foregroundStyle(Theme.accent)
+                    .fixedSize()
+                step(1, wifiName.isEmpty ? "Join the bar's Wi-Fi" : "Join Wi-Fi: \(wifiName)")
+                step(2, rules.signupOnPhones == .required ? "Scan the code and sign up" : "Scan the code")
+                step(3, rules.entry == .code ? "Enter the code from your server" : numbersHidden ? "Pick a number" : "Pick a goat")
+                Text(rules.prizesPerRace == 0 ? "If it wins, the coupon is on your phone."
+                     : rules.prizesPerRace == 1 ? "If it wins, one phone on it is drawn for the prize."
+                     : "If it wins, \(rules.prizesPerRace) phones on it are drawn for the prize.")
+                    .font(.system(size: 27, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.accentSoft)
+                    .padding(.top, 2)
+                if let room {
+                    Text(room.picks.isEmpty ? "Nobody's in yet" : room.picks.count == 1 ? "1 phone in for this race" : "\(room.picks.count) phones in for this race")
+                        .font(.system(size: 24, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.textMuted)
+                        .contentTransition(.numericText())
+                }
+            }
+        }
+    }
+
+    private func step(_ number: Int, _ text: String) -> some View {
+        HStack(spacing: 14) {
+            Text("\(number)")
+                .font(.system(size: 24, weight: .black, design: .rounded))
+                .foregroundStyle(.black)
+                .frame(width: 40, height: 40)
+                .background(Theme.accentSoft, in: Circle())
+            Text(text)
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+    }
+
+    private func prizeBanner(compact: Bool) -> some View {
         VStack(spacing: 8) {
-            Text("Tonight's Prize")
-                .font(.system(size: 26, weight: .semibold, design: .rounded))
-                .tracking(4)
-                .foregroundStyle(Theme.textMuted)
-            Text(Theme.prizeHeadline)
-                .font(.system(size: 64, weight: .black, design: .rounded))
+            Text("Tonight's Prize".uppercased())
+                .font(.system(size: compact ? 24 : 26, weight: .bold, design: .rounded))
+                .tracking(8)
+                .foregroundStyle(Theme.accentSoft)
+            Text(Theme.prizeHeadline.uppercased())
+                .font(Theme.brand(compact ? 66 : 84))
+                .tracking(2)
                 .foregroundStyle(Theme.accent)
-            Text(Theme.subtitle)
-                .font(.system(size: 28, weight: .medium, design: .rounded))
-                .foregroundStyle(Theme.textPrimary.opacity(0.9))
-                .padding(.top, 4)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.7)
+            if !compact {
+                Text(Theme.subtitle)
+                    .font(.system(size: 28, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary.opacity(0.9))
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: compact ? 640 : .infinity)
+    }
+
+    /// When races run on a schedule: how long until this one goes.
+    @ViewBuilder private var countdown: some View {
+        if let due = room?.startsAt {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = max(0, Int(due.timeIntervalSince(context.date).rounded(.up)))
+                Text("Next race in \(left / 60):\(String(format: "%02d", left % 60))")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.accentSoft)
+            }
         }
     }
 
@@ -65,38 +159,57 @@ struct ReadyView: View {
         Button(action: onStart) {
             HStack(spacing: 20) {
                 Image(systemName: "flag.checkered.2.crossed")
-                Text("Start the Race")
+                Text("Start the Race".uppercased())
+                    .font(Theme.brand(joinURL == nil ? 58 : 50))
+                    .tracking(3)
             }
-            .font(.system(size: 52, weight: .bold, design: .rounded))
-            .padding(.horizontal, 60)
-            .padding(.vertical, 26)
+            .font(.system(size: joinURL == nil ? 46 : 40, weight: .bold, design: .rounded))
         }
-        .buttonStyle(.borderedProminent)
-        .tint(Theme.accent)
-        .foregroundStyle(Theme.textPrimary)
+        .buttonStyle(BrandButtonStyle())
         .scaleEffect(pulse ? 1.04 : 1.0)
         .animation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true), value: pulse)
     }
 }
 
 private struct GoatLineup: View {
+    let goats: [Goat]
+    let numbersHidden: Bool
+    /// Shows how many phones are on each number, when phones can pick.
+    let room: PickRoom?
+
     var body: some View {
-        HStack(spacing: 20) {
-            ForEach(Goat.roster) { goat in
-                VStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(goats) { goat in
+                VStack(spacing: 6) {
                     ZStack {
                         Circle()
-                            .fill(goat.color)
+                            .fill(numbersHidden ? Color.white.opacity(0.16) : goat.color)
                             .frame(width: 76, height: 76)
-                        Text("\(goat.number)")
+                        Text(numbersHidden ? "?" : "\(goat.number)")
                             .font(.system(size: 38, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                     }
                     Text(goat.name)
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(1)
-                        .frame(width: 170)
+                        .font(.system(size: 25, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.textPrimary.opacity(0.9))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: 208, height: 62, alignment: .top)
+                    Text(goat.tagline)
+                        .font(.system(size: 19, weight: .semibold, design: .rounded))
+                        .italic()
+                        .foregroundStyle(Theme.accentSoft)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(width: 208, height: 46, alignment: .top)
+                    if let room {
+                        let backers = room.backers(of: goat.number)
+                        Text(backers == 0 ? " " : backers == 1 ? "1 pick" : "\(backers) picks")
+                            .font(.system(size: 19, weight: .bold, design: .rounded))
+                            .foregroundStyle(Theme.textMuted)
+                            .contentTransition(.numericText())
+                    }
                 }
             }
         }
@@ -104,5 +217,5 @@ private struct GoatLineup: View {
 }
 
 #Preview {
-    ReadyView(onStart: {})
+    ReadyView(goats: Goat.roster, onStart: {})
 }

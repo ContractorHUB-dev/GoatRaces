@@ -21,10 +21,11 @@ struct RaceResult: Equatable, Codable {
     let rolls: [RollEvent]
     let finishOrder: [Int]         // goat indices, 0-based, in finishing order
     let startedAt: Date
+    /// Set when the Back Office tilted this race; nil for a straight dice race. Kept in the history.
+    var rigNote: String? = nil
 
     var winnerIndex: Int { finishOrder[0] }
     var winnerNumber: Int { winnerIndex + 1 }
-    var winnerGoat: Goat { Goat.roster[winnerIndex] }
 
     /// Index into `rolls` of the first-place finish. Used to end the visual race.
     var firstPlaceRollIndex: Int {

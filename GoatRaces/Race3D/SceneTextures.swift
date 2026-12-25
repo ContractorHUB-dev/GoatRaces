@@ -196,15 +196,9 @@ enum SceneTextures {
 
     // MARK: Branding
 
-    static let logo: UIImage? = UIImage(named: "BoonStreetLogo")
+    static var logo: UIImage? { VenueLogo.current }
 
-    /// Heavy condensed face in the spirit of the Boon Street Market logo lettering.
-    static func brandFont(_ size: CGFloat) -> UIFont {
-        for name in ["Impact", "HelveticaNeue-CondensedBlack", "AvenirNextCondensed-Heavy", "DINCondensed-Bold"] {
-            if let font = UIFont(name: name, size: size) { return font }
-        }
-        return UIFont.systemFont(ofSize: size, weight: .black)
-    }
+    static func brandFont(_ size: CGFloat) -> UIFont { Theme.brandUIFont(size) }
 
     /// The logo redrawn into a plain bitmap. The asset-catalog image itself can arrive in a
     /// pixel format Metal refuses as a texture, so it is never handed to SceneKit directly.
@@ -216,6 +210,9 @@ enum SceneTextures {
 
     private static func drawLogo(in rect: CGRect) {
         if let logo {
+            // An uploaded logo can have see-through corners: give it a white board to sit on.
+            UIColor.white.setFill()
+            UIRectFill(rect)
             logo.draw(in: rect)
         } else {
             UIColor.white.setFill()
@@ -284,6 +281,127 @@ enum SceneTextures {
             drawCentered(title.uppercased(), in: text.offsetBy(dx: 0, dy: -44), font: brandFont(190), color: .black, kern: 10)
             drawCentered(subtitle.uppercased(), in: text.offsetBy(dx: 0, dy: 96), font: font(54, weight: .heavy),
                          color: UIColor(red: 0.80, green: 0.30, blue: 0.08, alpha: 1), kern: 8)
+        }
+    }
+
+    // MARK: Costume
+
+    /// The sign taped to Jake.
+    static func kickMeSign() -> UIImage {
+        image(width: 340, height: 220) { ctx, rect in
+            UIColor(red: 1.0, green: 0.99, blue: 0.93, alpha: 1).setFill()
+            ctx.fill(rect.insetBy(dx: 6, dy: 14))
+            UIColor(red: 0.85, green: 0.82, blue: 0.6, alpha: 0.9).setFill()
+            ctx.fill(CGRect(x: rect.midX - 50, y: 0, width: 100, height: 34))   // tape
+            let marker = ["MarkerFelt-Wide", "Noteworthy-Bold", "ChalkboardSE-Bold"].lazy.compactMap { UIFont(name: $0, size: 92) }.first
+                ?? font(92)
+            drawCentered("KICK", in: rect.offsetBy(dx: 0, dy: -30), font: marker, color: .black)
+            drawCentered("ME", in: rect.offsetBy(dx: 0, dy: 54), font: marker, color: UIColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1))
+        }
+    }
+
+    /// Sarah's dashboard: one bar much taller than the rest.
+    static func laptopScreen() -> UIImage {
+        image(width: 136, height: 92, opaque: true) { ctx, rect in
+            UIColor(red: 0.07, green: 0.12, blue: 0.22, alpha: 1).setFill()
+            ctx.fill(rect)
+            let heights: [CGFloat] = [18, 26, 14, 64, 22, 30]
+            for (index, height) in heights.enumerated() {
+                (index == 3 ? UIColor(red: 0.35, green: 0.95, blue: 0.6, alpha: 1) : UIColor(red: 0.4, green: 0.7, blue: 1.0, alpha: 1)).setFill()
+                ctx.fill(CGRect(x: 14 + CGFloat(index) * 19, y: rect.height - 12 - height, width: 13, height: height))
+            }
+        }
+    }
+
+    // MARK: Local haunts
+
+    /// Lettering for one of the neighbourhood spots along the course. 1536 x 448, to match the
+    /// sign boards in Narragansett.usdz.
+    struct PlaceSign {
+        let anchor: String        // the kind of building (`Scenery.Kind.id`); "<anchor>Sign" empty in its model
+        let width: CGFloat        // board width in scene units; must match the Blender script
+        var title: String
+        var subtitle: String
+        let fontNames: [String]   // first one installed wins; falls back to the brand face
+        let board: UIColor
+        let ink: UIColor
+        let accent: UIColor
+        var glow: CGFloat = 0.2
+    }
+
+    /// How each kind of building letters its sign: the face, the board and the two inks. The
+    /// words are put on by `placeSign(for:lettering:)`.
+    static let placeSigns: [PlaceSign] = [
+        PlaceSign(anchor: "ClamShack", width: 7.4, title: "", subtitle: "",
+                  fontNames: ["Futura-CondensedExtraBold", "Futura-Bold"],
+                  board: .white, ink: UIColor(red: 0.84, green: 0.13, blue: 0.13, alpha: 1),
+                  accent: UIColor(red: 0.10, green: 0.25, blue: 0.55, alpha: 1)),
+        PlaceSign(anchor: "Tavern", width: 7.4, title: "", subtitle: "",
+                  fontNames: ["Copperplate-Bold", "Georgia-Bold"],
+                  board: UIColor(red: 0.10, green: 0.26, blue: 0.19, alpha: 1),
+                  ink: UIColor(red: 0.95, green: 0.76, blue: 0.30, alpha: 1),
+                  accent: UIColor(red: 0.97, green: 0.94, blue: 0.84, alpha: 1)),
+        PlaceSign(anchor: "Bowling", width: 8.6, title: "", subtitle: "",
+                  fontNames: ["AmericanTypewriter-CondensedBold", "AmericanTypewriter-Bold"],
+                  board: UIColor(red: 0.98, green: 0.94, blue: 0.83, alpha: 1),
+                  ink: UIColor(red: 0.80, green: 0.14, blue: 0.12, alpha: 1),
+                  accent: UIColor(red: 0.12, green: 0.19, blue: 0.45, alpha: 1)),
+        PlaceSign(anchor: "Dive", width: 6.6, title: "", subtitle: "",
+                  fontNames: ["SnellRoundhand-Black", "SnellRoundhand-Bold", "Noteworthy-Bold"],
+                  board: UIColor(white: 0.06, alpha: 1),
+                  ink: UIColor(red: 1.0, green: 0.31, blue: 0.64, alpha: 1),
+                  accent: UIColor(red: 0.35, green: 0.92, blue: 1.0, alpha: 1), glow: 0.9),
+        PlaceSign(anchor: "BeachBar", width: 8.2, title: "", subtitle: "",
+                  fontNames: ["Noteworthy-Bold", "ChalkboardSE-Bold"],
+                  board: UIColor(red: 0.13, green: 0.40, blue: 0.56, alpha: 1), ink: .white,
+                  accent: UIColor(red: 1.0, green: 0.86, blue: 0.45, alpha: 1)),
+        PlaceSign(anchor: "Brewery", width: 7.4, title: "", subtitle: "",
+                  fontNames: ["Rockwell-Bold", "AmericanTypewriter-Bold"],
+                  board: UIColor(white: 0.10, alpha: 1),
+                  ink: UIColor(red: 0.96, green: 0.72, blue: 0.26, alpha: 1),
+                  accent: UIColor(red: 0.95, green: 0.92, blue: 0.84, alpha: 1)),
+        PlaceSign(anchor: "Pizzeria", width: 7.0, title: "", subtitle: "",
+                  fontNames: ["Futura-CondensedExtraBold", "Futura-Bold"],
+                  board: UIColor(red: 0.99, green: 0.97, blue: 0.90, alpha: 1),
+                  ink: UIColor(red: 0.80, green: 0.13, blue: 0.12, alpha: 1),
+                  accent: UIColor(red: 0.13, green: 0.47, blue: 0.27, alpha: 1)),
+        PlaceSign(anchor: "IceCream", width: 5.6, title: "", subtitle: "",
+                  fontNames: ["ChalkboardSE-Bold", "Noteworthy-Bold"],
+                  board: UIColor(red: 1.0, green: 0.96, blue: 0.97, alpha: 1),
+                  ink: UIColor(red: 0.91, green: 0.33, blue: 0.56, alpha: 1),
+                  accent: UIColor(red: 0.20, green: 0.62, blue: 0.56, alpha: 1)),
+    ]
+
+    static let placeSignAspect: CGFloat = 448.0 / 1536.0
+
+    /// A kind of building's sign, saying what `lettering` says (see `Scenery.lettering`).
+    static func placeSign(for kind: Scenery.Kind, lettering: Venue.Sign) -> PlaceSign {
+        var sign = placeSigns.first { $0.anchor == kind.id } ?? PlaceSign(
+            anchor: kind.id, width: CGFloat(kind.signWidth), title: "", subtitle: "", fontNames: [],
+            board: .white, ink: .black, accent: UIColor(white: 0.3, alpha: 1))
+        sign.title = lettering.title
+        sign.subtitle = lettering.subtitle
+        return sign
+    }
+
+    static func placeSign(_ sign: PlaceSign) -> UIImage {
+        image(width: 1536, height: 448, opaque: true) { ctx, rect in
+            sign.board.setFill()
+            ctx.fill(rect)
+            sign.accent.setStroke()
+            ctx.setLineWidth(10)
+            ctx.stroke(rect.insetBy(dx: 22, dy: 22))
+
+            func fitted(_ size: CGFloat, to text: String, width: CGFloat, names: [String], kern: CGFloat) -> UIFont {
+                let base = names.lazy.compactMap { UIFont(name: $0, size: size) }.first ?? brandFont(size)
+                let natural = NSAttributedString(string: text, attributes: [.font: base, .kern: kern]).size().width
+                return natural > width ? base.withSize(size * width / natural) : base
+            }
+            let inner = rect.insetBy(dx: 70, dy: 0)
+            let titleFont = fitted(250, to: sign.title, width: inner.width, names: sign.fontNames, kern: 4)
+            drawCentered(sign.title, in: inner.offsetBy(dx: 0, dy: -52), font: titleFont, color: sign.ink, kern: 4)
+            let subtitleFont = fitted(70, to: sign.subtitle, width: inner.width, names: [], kern: 8)
+            drawCentered(sign.subtitle, in: inner.offsetBy(dx: 0, dy: 128), font: subtitleFont, color: sign.accent, kern: 8)
         }
     }
 }

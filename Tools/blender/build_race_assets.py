@@ -7,10 +7,12 @@ Builds the 3D race assets for Goat Races and exports them as USDZ.
 Outputs:
     Goat.usdz  - one goat, split into rigid parts whose origins sit on the joints.
                  The app animates the parts in code (see GoatNode.swift), so there is no armature.
-    Narragansett.usdz - the backdrop: Point Judith Lighthouse, the seawall and The Towers, and
-                 Boon Street Market at the finish (CoastStatic), plus Ocean, Foam, Whitecaps, Boats,
-                 Ferry, Gulls and Clouds as separate nodes the app shades or animates. Empties named
-                 MarketLogoSign, MarketBandSign and VenueSign mark where the app hangs its signs.
+    Narragansett.usdz - the backdrop: the beach, the seawall and the street behind it (CoastStatic),
+                 plus Ocean, Foam, Whitecaps, Boats, Ferry, Gulls and Clouds as separate nodes the
+                 app shades or animates. Every building is its own object at the origin ("KindTowers",
+                 "KindTavern", ...; see KINDS) for the app to stand on the spots in SLOTS. Empties
+                 named MarketLogoSign, MarketBandSign, VenueSign and "<kind>Sign" mark where the app
+                 hangs its signs.
 
 Asset space is Blender's: +X forward (down the track), +Y to the goat's left / far side of the
 track, +Z up. The app rotates the loaded root by -90 degrees about X to get SceneKit's Y-up.
@@ -118,6 +120,28 @@ PALETTE = {
     "Plaza": ("#CFC5B4", 0.95),
     "WarmGlass": ("#FFD98C", 0.3),
     "Bulb": ("#FFF4C8", 0.3),
+    # local haunts
+    "TavernGreen": ("#2F5D46", 0.85),
+    "LanesCream": ("#F3E9CF", 0.85),
+    "BallBlue": ("#27408F", 0.25),
+    "Doughboy": ("#E0A85A", 0.8),
+    "DiveBrick": ("#7A3B32", 0.9),
+    # The Towers: rough-faced granite in warm greys and browns, weathered shingles, dark slate
+    "TowerMortar": ("#6B6259", 0.95),
+    "TowerStone": ("#9C8F7E", 0.95),
+    "TowerStoneLight": ("#B8AC99", 0.95),
+    "TowerStoneDark": ("#7F7366", 0.95),
+    "TowerStoneWarm": ("#A88A6C", 0.95),
+    "TowerShingle": ("#75604D", 0.95),
+    "TowerShingleDark": ("#5C4A3B", 0.95),
+    "TowerRoof": ("#4A4744", 0.85),
+    "TowerRoofDark": ("#383634", 0.85),
+    # other building types
+    "Steel": ("#C5CBD3", 0.3),
+    "AwningGreen": ("#2E8B57", 0.8),
+    "Cheese": ("#F7C948", 0.7),
+    "Pink": ("#F7A8C4", 0.8),
+    "Mint": ("#A8E6CF", 0.8),
 }
 
 _materials = {}
@@ -153,6 +177,7 @@ class Builder:
         self.name = name
         self.bm = bmesh.new()
         self.slots = []
+        self.mark = self.bm.verts.layers.int.new("_placed")   # see shifted()
 
     def _slot(self, mat):
         if mat not in self.slots:
@@ -284,6 +309,7 @@ class Builder:
                 e.smooth = e.calc_face_angle(0.0) < limit
             else:
                 e.smooth = False
+        bm.verts.layers.int.remove(self.mark)
         mesh = bpy.data.meshes.new(self.name)
         bm.to_mesh(mesh)
         bm.free()
@@ -434,9 +460,37 @@ def build_goat():
 
 LAND_TOP = 1.8        # height of the seawall / road level above the sand
 SEAWALL_Y = 13.6      # beach-facing face of the seawall
-SEA_EDGE_X = -4.0     # the land starts here; open water lies to the left of it
-PLAZA_X = 24.0        # the seawall steps back here to make room for the market plaza
+COURSE = 240.0        # the start line is at x = 0 and the finish line at x = COURSE
+SEA_EDGE_X = 88.0     # the land starts here; open water lies to the left of it
+PLAZA_X = COURSE - 8.0  # the seawall steps back here to make room for the market plaza
+TOWERS_X = 158.0
+SIGN_XS = (112.0, 204.0)        # banners hung on the seawall
+MARKET_SHIFT = COURSE - 32.0    # market() is modelled around a finish line at x = 32
 PLAZA_BACK_Y = 21.6
+# Buildings are separate objects ("Kind<name>"), each with its origin in the middle of its front at
+# ground level, so the app can stand any of them on any of the spots below. Narragansett is only
+# how the spots are filled to begin with. The app hangs lettering on a kind's "<name>Sign" empty.
+SPOT_FRONT_Y = 23.4
+SPOTS = {"Iggys": (103.0, 7.4), "CharlieOs": (129.0, 7.4), "OldMountainLanes": (187.0, 8.6), "BobbyGs": (215.0, 6.6)}
+OCEAN_MIST = (68.0, 8.2)
+SIGN_ASPECT = 448 / 1536   # height / width of the sign artwork
+# kind -> width of its sign board. Must match SceneryKind in Scenery.swift.
+SIGN_W = {"ClamShack": 7.4, "Tavern": 7.4, "Bowling": 8.6, "Dive": 6.6, "BeachBar": 8.2, "Brewery": 7.4, "Pizzeria": 7.0, "IceCream": 5.6}
+DECK_TOP = 1.8          # floor of anything built out over the water
+POINT = (-40.0, 50.0, 2.2)   # the rocky point by the start: (x, y, ground level)
+MARKET_ORIGIN = (39.8, 11.6, 0.0)   # market() is modelled around a finish line at x = 32
+# spot -> (where a building's origin goes, the kind that stands there to begin with).
+# Must match ScenerySpot in Scenery.swift.
+SLOTS = {
+    "Lighthouse": ((POINT[0], POINT[1] - 2.75, POINT[2]), "Lighthouse"),
+    "OceanMist": ((OCEAN_MIST[0], 15.8, DECK_TOP), "BeachBar"),
+    "Iggys": ((SPOTS["Iggys"][0], SPOT_FRONT_Y, LAND_TOP), "ClamShack"),
+    "CharlieOs": ((SPOTS["CharlieOs"][0], SPOT_FRONT_Y, LAND_TOP), "Tavern"),
+    "Towers": ((TOWERS_X, SPOT_FRONT_Y, LAND_TOP), "Towers"),
+    "OldMountainLanes": ((SPOTS["OldMountainLanes"][0], SPOT_FRONT_Y, LAND_TOP), "Bowling"),
+    "BobbyGs": ((SPOTS["BobbyGs"][0], SPOT_FRONT_Y, LAND_TOP), "Dive"),
+    "Market": ((MARKET_ORIGIN[0] + MARKET_SHIFT, MARKET_ORIGIN[1], MARKET_ORIGIN[2]), "Market"),
+}
 
 
 def plate(b, points, thickness, mat):
@@ -601,11 +655,17 @@ def lantern(b, x, y, z):
     b.cyl(0.16, 0.02, 0.16, (x, y, z + 0.34), "LanternBlack", segments=4)
 
 
-def market(b, rng):
-    """Boon Street Market: the old shingled depot with its sweeping canopy roof, right at the finish line."""
-    # paved plaza at beach level
-    b.box((44.0, PLAZA_BACK_Y - 7.7, 0.1), (PLAZA_X + 22.0, (PLAZA_BACK_Y + 7.7) / 2, 0.03), "Plaza")
+def plaza(b):
+    """The paved square at the finish, at beach level, whatever building stands on it."""
+    m = MARKET_SHIFT
+    b.box((44.0, PLAZA_BACK_Y - 7.7, 0.1), (24.0 + 22.0 + m, (PLAZA_BACK_Y + 7.7) / 2, 0.03), "Plaza")
+    for lpx in (52.5, 58.5):
+        b.loft([((lpx + m, 9.2, 0), 0.09, 0.09), ((lpx + m, 9.2, 3.0), 0.06, 0.06)], "LanternBlack", segments=6, samples=1)
+        lantern(b, lpx + m, 9.2, 3.25)
 
+
+def market(b, rng=None):
+    """Boon Street Market: the old shingled depot with its sweeping canopy roof, right at the finish line."""
     # --- main hall ---------------------------------------------------------------------------------
     hx0, hx1, hy0, hy1 = 30.8, 48.8, 11.6, 18.6
     mx, my = (hx0 + hx1) / 2, (hy0 + hy1) / 2
@@ -713,9 +773,613 @@ def market(b, rng):
             b.cyl(0.4, 0.4, 0.06, (bx2, by2, z), "Metal", segments=12)
     for sgn in (-1, 1):
         b.box((0.8, 0.05, 1.2), (mx + 0.4, hy0 - 2.9 + sgn * 0.2, 0.6), "Trim", rot=(sgn * -0.28, 0, 0))
-    for lpx in (52.5, 58.5):
-        b.loft([((lpx, 9.2, 0), 0.09, 0.09), ((lpx, 9.2, 3.0), 0.06, 0.06)], "LanternBlack", segments=6, samples=1)
-        lantern(b, lpx, 9.2, 3.25)
+
+
+def sign_board(b, name, x, y, z_bottom, width, frame="LanternBlack", legs_to=None):
+    """A framed board facing the beach. The app hangs the artwork on the '<name>Sign' empty."""
+    h = width * SIGN_ASPECT
+    z = z_bottom + h / 2 + 0.15
+    b.box((width + 0.3, 0.14, h + 0.3), (x, y, z), frame)
+    if legs_to is not None:
+        for sx in (-1, 1):
+            b.box((0.16, 0.16, z - legs_to), (x + sx * (width / 2 - 0.5), y + 0.12, (z + legs_to) / 2), frame)
+    empty(name + "Sign", (x, y - 0.09, z))
+    return z + h / 2 + 0.15
+
+
+def iggys(b):
+    """Doughboys and chowder: white clapboard, red roof, take-out windows under a striped awning."""
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    w, d, h = 9.0, 5.0, 3.3
+    y = f + d / 2
+    b.box((w, d, h), (0, y, base + h / 2), "Trim")
+    for k in range(1, 7):
+        b.box((w + 0.02, 0.03, 0.02), (0, f - 0.01, base + k * 0.47), "Sidewalk")
+    half = d / 2 + 0.45
+    b.prism([(-half, 0), (half, 0), (0, 1.9)], w + 0.9, (0, y, base + h), "RoofRed")
+    b.box((w + 1.0, d + 1.0, 0.14), (0, y, base + h), "Trim")
+    for k in range(3):
+        wx = -3.0 + k * 2.3
+        b.box((1.7, 0.1, 1.25), (wx, f - 0.02, base + 1.75), "LanternBlack")
+        b.box((1.45, 0.12, 1.0), (wx, f - 0.04, base + 1.75), "Window")
+        b.box((1.9, 0.5, 0.1), (wx, f - 0.25, base + 1.08), "Trim")
+    b.box((1.05, 0.1, 2.1), (3.6, f - 0.02, base + 1.05), "Trim")
+    b.box((0.85, 0.12, 1.95), (3.6, f - 0.04, base + 0.98), "AwningRed")
+    n = 12
+    sw = (w - 0.4) / n
+    for k in range(n):
+        b.box((sw, 1.5, 0.08), (-(w - 0.4) / 2 + sw * (k + 0.5), f - 0.7, base + 2.78), "AwningRed" if k % 2 == 0 else "Trim", rot=(0.3, 0, 0))
+    top = sign_board(b, "ClamShack", -0.6, f - 0.1, base + h + 0.25, SIGN_W["ClamShack"], frame="AwningRed", legs_to=base + h)
+    # a doughboy the size of a tractor tyre, dusted with sugar
+    b.sphere(0.8, (3.9, f + 0.3, base + h + 1.5), "Doughboy", scale=(1, 1, 0.5), subdiv=3, bump=0.12, bump_scale=2.0, seed=3.0)
+    b.sphere(0.62, (3.9, f + 0.3, base + h + 1.72), "Trim", scale=(1, 1, 0.34), subdiv=2, bump=0.2, bump_scale=3.0, seed=9.0)
+    b.box((0.14, 0.14, 1.2), (3.9, f + 0.3, base + h + 0.6), "AwningRed")
+    return top
+
+
+def charlie_os(b):
+    """The tavern: dark green, warm windows, an eight-ball out front for the pool tables."""
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    w, d, h = 10.0, 5.6, 3.9
+    y = f + d / 2
+    b.box((w, d, h), (0, y, base + h / 2), "TavernGreen")
+    for sx in (-1, 1):
+        b.box((0.24, 0.24, h), (sx * (w / 2 - 0.06), f + 0.02, base + h / 2), "Trim")
+    half = d / 2 + 0.45
+    b.prism([(-half, 0), (half, 0), (0, 2.2)], w + 0.9, (0, y, base + h), "SlateRoofDark")
+    b.box((w + 1.0, d + 1.0, 0.14), (0, y, base + h), "Trim")
+    b.box((1.3, 0.1, 2.3), (0, f - 0.02, base + 1.15), "Trim")
+    b.box((1.05, 0.12, 2.1), (0, f - 0.04, base + 1.05), "WoodDark")
+    for sx in (-1, 1):
+        wx = sx * 3.0
+        b.box((2.6, 0.1, 1.6), (wx, f - 0.02, base + 1.9), "Trim")
+        b.box((2.3, 0.12, 1.3), (wx, f - 0.04, base + 1.9), "WarmGlass")
+        for k in (-1, 1):
+            b.box((0.07, 0.14, 1.3), (wx + k * 0.4, f - 0.06, base + 1.9), "Trim")
+        b.box((2.7, 0.5, 0.3), (wx, f - 0.27, base + 0.95), "WoodDark")          # window box
+        for k in range(5):
+            b.sphere(0.17, (wx - 1.0 + k * 0.5, f - 0.3, base + 1.18), "Flower1" if k % 2 else "Flower2", subdiv=1)
+        lantern(b, sx * 0.95, f - 0.2, base + 2.5)
+    top = sign_board(b, "Tavern", 0, f - 0.1, base + h + 0.25, SIGN_W["Tavern"], frame="TavernGreen", legs_to=base + h)
+    # eight-ball on a post
+    ex, ey = w / 2 + 1.3, f - 0.6
+    b.cyl(0.1, 0.1, 3.4, (ex, ey, base + 1.7), "LanternBlack", segments=8)
+    b.sphere(0.85, (ex, ey, base + 4.1), "LanternBlack", subdiv=3)
+    b.cyl(0.4, 0.4, 0.08, (ex, ey - 0.8, base + 4.1), "Trim", rot=(math.pi / 2, 0, 0), segments=16)
+    return top
+
+
+def old_mountain_lanes(b):
+    """The bowling alley: long and low, with a giant pin and ball on the roof."""
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    w, d, h = 14.0, 6.0, 3.7
+    y = f + d / 2
+    b.box((w, d, h), (0, y, base + h / 2), "LanesCream")
+    b.box((w + 0.04, d + 0.04, 0.5), (0, y, base + 2.95), "AwningRed")
+    b.box((w + 0.3, d + 0.3, 0.4), (0, y, base + h + 0.2), "AwningRed")
+    roof = base + h + 0.4
+    b.box((2.6, 0.1, 2.4), (0, f - 0.02, base + 1.2), "Trim")
+    for sx in (-1, 1):
+        b.box((1.1, 0.12, 2.15), (sx * 0.6, f - 0.04, base + 1.1), "Window")
+    b.box((4.2, 1.7, 0.2), (0, f - 0.85, base + 2.62), "AwningRed")
+    for sx in (-1, 1):
+        b.box((0.14, 0.14, 2.6), (sx * 1.9, f - 1.55, base + 1.3), "Trim")
+    for wx in (-5.3, -3.3, 3.3, 5.3):
+        b.box((1.5, 0.1, 1.3), (wx, f - 0.02, base + 1.7), "Trim")
+        b.box((1.25, 0.12, 1.05), (wx, f - 0.04, base + 1.7), "Window")
+    top = sign_board(b, "Bowling", -2.3, f - 0.1, roof + 0.2, SIGN_W["Bowling"], frame="AwningRed", legs_to=roof)
+    # pin and ball
+    px, py = 4.9, f + 1.4
+    b.loft([((px, py, roof), 0.5, 0.5), ((px, py, roof + 0.9), 0.82, 0.82), ((px, py, roof + 1.9), 0.62, 0.62),
+            ((px, py, roof + 2.6), 0.33, 0.33), ((px, py, roof + 3.1), 0.46, 0.46), ((px, py, roof + 3.55), 0.3, 0.3)],
+           "Trim", segments=18, samples=6)
+    for zz in (2.42, 2.72):
+        b.cyl(0.37, 0.37, 0.12, (px, py, roof + zz), "AwningRed", segments=18)
+    bx, by, br = 2.9, f + 0.9, 1.0
+    b.sphere(br, (bx, by, roof + br), "BallBlue", subdiv=3)
+    for ox, oz in ((-0.2, 0.42), (0.2, 0.42), (0.0, 0.12)):
+        n = Vector((ox, -0.85, oz)).normalized()
+        b.sphere(0.13, (bx + n.x * br, by + n.y * br, roof + br + n.z * br), "LanternBlack", subdiv=1)
+    return top
+
+
+def bobby_gs(b):
+    """The dive: dark brick, one small window, bulbs along the roofline and a microphone for karaoke night."""
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    w, d, h = 7.6, 5.0, 3.4
+    y = f + d / 2
+    b.box((w, d, h), (0, y, base + h / 2), "DiveBrick")
+    for k in range(1, 8):
+        b.box((w + 0.02, 0.03, 0.03), (0, f - 0.01, base + k * 0.42), "LighthouseBrown")
+    b.box((w + 0.3, d + 0.3, 0.35), (0, y, base + h + 0.17), "LanternBlack")
+    roof = base + h + 0.35
+    b.box((1.15, 0.1, 2.15), (-2.0, f - 0.02, base + 1.08), "LanternBlack")
+    b.box((0.9, 0.12, 2.0), (-2.0, f - 0.04, base + 1.0), "Teal")
+    b.box((2.2, 0.1, 1.0), (1.4, f - 0.02, base + 2.1), "LanternBlack")
+    b.box((1.95, 0.12, 0.78), (1.4, f - 0.04, base + 2.1), "WarmGlass")
+    bulbs(b, (-w / 2, f - 0.2, roof + 0.05), (w / 2, f - 0.2, roof + 0.05), spacing=0.5, r=0.1)
+    top = sign_board(b, "Dive", -0.3, f - 0.1, roof + 0.2, SIGN_W["Dive"], frame="LanternBlack", legs_to=roof)
+    # microphone, tilted like someone just dropped it
+    mx, my = 3.1, f + 1.6
+    b.cyl(0.2, 0.14, 1.9, (mx, my, roof + 0.95), "LanternBlack", rot=(0, 0.28, 0), segments=10)
+    b.sphere(0.48, (mx + 0.3, my, roof + 2.1), "Metal", subdiv=2)
+    b.cyl(0.3, 0.3, 0.14, (mx + 0.22, my, roof + 1.78), "Bell", rot=(0, 0.28, 0), segments=12)
+    return top
+
+
+def ocean_mist(b):
+    """The beach bar on stilts, its deck out over the surf."""
+    deck = 1.7
+    y0, y1, w = 11.6, 21.0, 12.0
+    b.box((w, y1 - y0, 0.2), (0, (y0 + y1) / 2, deck), "WoodLight")
+    for k in range(13):  # deck boards
+        b.box((0.04, y1 - y0, 0.02), (-w / 2 + k * 1.0, (y0 + y1) / 2, deck + 0.105), "Piling")
+    for px in (-5.5, -1.85, 1.85, 5.5):
+        for py in (12.1, 15.0, 17.9, 20.7):
+            b.cyl(0.22, 0.22, deck + 0.4, (px, py, deck / 2 - 0.2), "Piling", segments=8)
+    for py in (12.1, 20.7):  # cross bracing
+        for a, c in ((-5.5, -1.85), (1.85, 5.5)):
+            b.loft([((a, py, 0.15), 0.06, 0.06), ((c, py, deck - 0.2), 0.06, 0.06)], "Piling", segments=5, samples=1)
+    by0, by1, bh = 15.8, 20.8, 3.0
+    yc, floor = (by0 + by1) / 2, deck + 0.1
+    bw = w - 0.8
+    b.box((bw, by1 - by0, bh), (0, yc, floor + bh / 2), "Shingle")
+    for k in range(1, 7):
+        b.box((bw + 0.02, 0.03, 0.025), (0, by0 - 0.01, floor + k * 0.43), "ShingleDark")
+    half = (by1 - by0) / 2 + 0.5
+    b.prism([(-half, 0), (half, 0), (0, 1.7)], bw + 1.0, (0, yc, floor + bh), "SlateRoofDark")
+    b.box((bw + 1.1, by1 - by0 + 1.1, 0.12), (0, yc, floor + bh), "Trim")
+    # the long open bar window, and a door
+    b.box((6.6, 0.1, 1.4), (-1.6, by0 - 0.02, floor + 1.75), "Trim")
+    b.box((6.3, 0.12, 1.15), (-1.6, by0 - 0.04, floor + 1.75), "WarmGlass")
+    b.box((6.9, 0.55, 0.1), (-1.6, by0 - 0.28, floor + 1.08), "WoodDark")
+    for k in range(5):
+        b.cyl(0.2, 0.2, 0.08, (-4.2 + k * 1.3, by0 - 0.8, floor + 0.75), "WoodDark", segments=10)
+        b.cyl(0.04, 0.04, 0.75, (-4.2 + k * 1.3, by0 - 0.8, floor + 0.37), "Metal", segments=6)
+    b.box((1.1, 0.1, 2.15), (3.9, by0 - 0.02, floor + 1.08), "Trim")
+    b.box((0.9, 0.12, 2.0), (3.9, by0 - 0.04, floor + 1.0), "Teal")
+    bulbs(b, (-bw / 2, by0 - 0.45, floor + bh - 0.05), (bw / 2, by0 - 0.45, floor + bh - 0.05), spacing=0.5, r=0.09)
+    # railing, with a gap for the ramp down to the sand
+    def rail(a, c):
+        a, c = Vector(a), Vector(c)
+        n = max(1, int((c - a).length / 1.2))
+        for i in range(n + 1):
+            pt = a.lerp(c, i / n)
+            b.box((0.1, 0.1, 1.0), (pt.x, pt.y, deck + 0.6), "Trim")
+        mid = (a + c) / 2
+        size = (abs(c.x - a.x) + 0.1, abs(c.y - a.y) + 0.1, 0.08)
+        for zz in (1.1, 0.6):
+            b.box(size, (mid.x, mid.y, deck + zz), "Trim")
+    rail((-w / 2 + 0.1, y0 + 0.1, 0), (-1.3, y0 + 0.1, 0))
+    rail((1.3, y0 + 0.1, 0), (w / 2 - 0.1, y0 + 0.1, 0))
+    rail((-w / 2 + 0.1, y0 + 0.1, 0), (-w / 2 + 0.1, by0, 0))
+    rail((w / 2 - 0.1, y0 + 0.1, 0), (w / 2 - 0.1, by0, 0))
+    b.box((2.4, 3.5, 0.16), (0, y0 - 1.5, deck / 2), "WoodLight", rot=(0.52, 0, 0))
+    # two tables under umbrellas
+    for tx, ty, mat in ((-3.9, 13.4, "UmbrellaTeal"), (3.9, 13.6, "UmbrellaYellow")):
+        b.cyl(0.55, 0.55, 0.07, (tx, ty, deck + 0.85), "Trim", segments=12)
+        b.cyl(0.05, 0.05, 2.3, (tx, ty, deck + 1.25), "Metal", segments=6)
+        b.cyl(1.25, 0.0, 0.5, (tx, ty, deck + 2.55), mat, segments=10)
+    return sign_board(b, "BeachBar", 0, by0 - 0.1, floor + bh + 0.3, SIGN_W["BeachBar"], frame="Piling", legs_to=floor + bh)
+
+
+def wall_window(b, x, y, z, w, h, arched=False, frame="Trim", glass="Window"):
+    """A window on a wall that faces the beach: (x, z) is its centre, y the face of the wall."""
+    b.box((w + 0.26, 0.1, h + 0.26), (x, y - 0.03, z), frame)
+    b.box((w, 0.12, h), (x, y - 0.05, z), glass)
+    if arched:
+        b.cyl((w + 0.26) / 2, (w + 0.26) / 2, 0.1, (x, y - 0.03, z + h / 2), frame, rot=(math.pi / 2, 0, 0), segments=14)
+        b.cyl(w / 2, w / 2, 0.12, (x, y - 0.05, z + h / 2), glass, rot=(math.pi / 2, 0, 0), segments=14)
+    b.box((0.06, 0.14, h), (x, y - 0.06, z), frame)
+
+
+STONES = ("TowerStone", "TowerStone", "TowerStoneLight", "TowerStoneDark", "TowerStoneWarm")
+
+
+def rubble(b, x0, x1, z0, z1, y, rng, skip=None):
+    """Rough-faced stones of mixed sizes and colours, standing proud of a wall that faces the beach."""
+    z, row = z0, 0
+    while z < z1 - 0.2:
+        h = min(0.4 + rng.random() * 0.2, z1 - z)
+        x = x0
+        first = True
+        while x < x1 - 0.2:
+            w = 0.5 + rng.random() * 0.65
+            if first and row % 2:
+                w *= 0.5
+            first = False
+            w = min(w, x1 - x)
+            if not (skip and skip(x + w / 2, z + h / 2)):
+                b.box((w - 0.07, 0.14, h - 0.07), (x + w / 2, y - 0.02, z + h / 2), rng.choice(STONES))
+            x += w
+        z += h
+        row += 1
+
+
+def round_rubble(b, cx, cy, r, z0, z1, rng, taper=0.0, arc=(-205.0, 25.0)):
+    """The same, round the beach-facing side of a round tower."""
+    z, row = z0, 0
+    while z < z1 - 0.2:
+        h = min(0.4 + rng.random() * 0.2, z1 - z)
+        rr = r - taper * (z - z0)
+        a = math.radians(arc[0]) + (0.1 if row % 2 else 0.0)
+        end = math.radians(arc[1])
+        while a < end:
+            w = 0.5 + rng.random() * 0.55
+            mid = a + w / rr / 2
+            b.box((w - 0.07, 0.16, h - 0.07), (cx + math.cos(mid) * rr, cy + math.sin(mid) * rr, z + h / 2), rng.choice(STONES),
+                  rot=(0, 0, mid + math.pi / 2))
+            a += w / rr
+        z += h
+        row += 1
+
+
+def towers(b):
+    """
+    The Towers: what is left of the old Narragansett Pier Casino. A broad granite arch over the road
+    between two round towers with bell-cast conical roofs (the seaward one bigger and taller), a
+    shingled storey and hipped roof over the arch, and a gabled wing running off to one side.
+    """
+    rng = random.Random(1886)
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    yf, yb = f + 2.1, f + 5.6            # front and back of the block over the road
+    yc, depth = (yf + yb) / 2, yb - yf
+    span = 4.5                           # half-width of that block
+    half_open, spring = 3.4, base + 2.5  # the arch: a half circle sprung from here
+    stone_top = base + 7.7               # where the granite stops and the shingles start
+    eave = base + 10.3
+
+    def slab(profile_xz, mat, d=depth):
+        # prism() extrudes along local X; turned a quarter turn, that is through the wall
+        b.prism([(-px, pz) for px, pz in profile_xz], d, (0, yc, 0), mat, rot=(0, 0, math.pi / 2))
+
+    # --- the arch ------------------------------------------------------------------------------------
+    for sgn in (-1, 1):
+        a, c = sgn * half_open, sgn * span
+        slab([(min(a, c), base), (max(a, c), base), (max(a, c), stone_top), (min(a, c), stone_top)], "TowerMortar")
+    steps = 18
+    for i in range(steps):
+        xa = -half_open + 2 * half_open * i / steps
+        xb = -half_open + 2 * half_open * (i + 1) / steps
+        za = spring + math.sqrt(max(0.0, half_open ** 2 - xa ** 2))
+        zb = spring + math.sqrt(max(0.0, half_open ** 2 - xb ** 2))
+        slab([(xa, za), (xb, zb), (xb, stone_top), (xa, stone_top)], "TowerMortar")
+    ring = half_open + 0.8
+    for i in range(steps):  # voussoirs, proud of the wall, in alternating stone
+        a0, a1 = math.pi * i / steps, math.pi * (i + 1) / steps
+        g = 0.012
+        slab([(half_open * math.cos(a0 + g), spring + half_open * math.sin(a0 + g)), (ring * math.cos(a0 + g), spring + ring * math.sin(a0 + g)),
+              (ring * math.cos(a1 - g), spring + ring * math.sin(a1 - g)), (half_open * math.cos(a1 - g), spring + half_open * math.sin(a1 - g))],
+             ("TowerStoneLight", "TowerStoneWarm", "TowerStone")[i % 3], d=depth + 0.36)
+    b.box((0.95, depth + 0.5, 1.25), (0, yc, spring + half_open + 0.45), "TowerStoneLight")           # keystone
+    for sgn in (-1, 1):
+        b.box((1.0, depth + 0.44, 0.42), (sgn * (half_open + 0.36), yc, spring - 0.12), "TowerStoneLight")   # imposts
+        rubble(b, min(sgn * half_open, sgn * (half_open + 0.9)), max(sgn * half_open, sgn * (half_open + 0.9)), base, spring - 0.33, yf, rng)
+    rubble(b, -span, span, base, stone_top - 0.3, yf, rng,
+           skip=lambda x, z: (abs(x) < half_open + 0.95 and z < spring) or (z >= spring - 0.4 and math.hypot(x, z - spring) < ring + 0.06))
+    b.box((2 * span + 0.2, depth + 0.4, 0.3), (0, yc, stone_top - 0.15), "TowerStoneLight")          # string course
+    for wx in (-2.9, 2.9):   # small deep-set windows either side of the crown
+        wall_window(b, wx, yf - 0.1, stone_top - 1.15, 0.6, 0.95, arched=True, frame="TowerStoneLight")
+
+    # --- shingled storey over the arch, with a band of windows -------------------------------------
+    b.box((2 * span + 0.2, depth + 0.3, eave - stone_top), (0, yc, (eave + stone_top) / 2), "TowerShingle")
+    k = 1
+    while stone_top + k * 0.3 < eave - 0.1:
+        b.box((2 * span + 0.24, 0.03, 0.03), (0, yf - 0.16, stone_top + k * 0.3), "TowerShingleDark")
+        k += 1
+    for k in range(6):
+        wall_window(b, -3.5 + k * 1.4, yf - 0.17, stone_top + 1.35, 0.78, 1.35)
+    b.box((2 * span + 0.5, 0.1, 0.14), (0, yf - 0.19, stone_top + 0.48), "Trim")                       # sill band
+
+    # --- hipped roof, dormers, the open cupola on the ridge and a stone chimney -----------------------
+    rise = 3.3
+    b.box((2 * span + 1.3, depth + 1.7, 0.16), (0, yc, eave + 0.02), "Trim")
+    hip_roof(b, 0, yc, span + 0.75, depth / 2 + 0.95, eave + 0.08, rise, 2.3, "TowerRoof")
+    for dx in (-2.3, 2.3):
+        b.box((1.25, 1.7, 1.15), (dx, yf + 0.25, eave + 0.8), "TowerShingle")
+        b.prism([(-0.85, 0), (0.85, 0), (0, 0.8)], 1.9, (dx, yf + 0.25, eave + 1.37), "TowerRoofDark", rot=(0, 0, math.pi / 2))
+        wall_window(b, dx, yf - 0.6, eave + 0.8, 0.6, 0.7)
+    ridge = eave + rise
+    b.box((1.35, 1.35, 0.9), (0, yc, ridge + 0.15), "TowerShingle")
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            b.box((0.16, 0.16, 1.1), (sx * 0.55, yc + sy * 0.55, ridge + 1.15), "Trim")
+    b.box((1.5, 1.5, 0.12), (0, yc, ridge + 1.72), "Trim")
+    b.cyl(1.2, 0.0, 1.7, (0, yc, ridge + 2.6), "TowerRoofDark", rot=(0, 0, math.pi / 4), segments=4)
+    b.sphere(0.16, (0, yc, ridge + 3.5), "Bell", subdiv=2)
+    b.box((1.0, 1.0, 5.0), (span - 1.0, yb - 0.3, eave + 2.0), "TowerMortar")
+    rubble(b, span - 1.5, span - 0.5, eave + 1.2, eave + 4.4, yb - 0.8, rng)
+    b.box((1.25, 1.25, 0.22), (span - 1.0, yb - 0.3, eave + 4.55), "TowerStoneLight")
+
+    # --- the two round towers ---------------------------------------------------------------------------
+    for sgn, r, h, cone in ((-1, 2.6, 10.9, 4.9), (1, 3.1, 12.6, 6.3)):
+        tx, ty = sgn * (span + r - 0.55), f + r + 0.15
+        b.cyl(r + 0.3, r + 0.14, 0.9, (tx, ty, base + 0.45), "TowerStoneLight", segments=28)
+        b.cyl(r, r - 0.1, h, (tx, ty, base + h / 2), "TowerMortar", segments=28)
+        drum = base + h - 1.9                      # a shingled drum under the eave, ringed with windows
+        round_rubble(b, tx, ty, r, base + 0.9, drum, rng, taper=0.1 / h)
+        for zz in (base + 4.6, drum - 0.02):
+            b.cyl(r + 0.1, r + 0.1, 0.26, (tx, ty, zz), "TowerStoneLight", segments=28)
+        b.cyl(r + 0.06, r + 0.06, 1.9, (tx, ty, drum + 0.95), "TowerShingle", segments=28)
+        for zz in (0.45, 0.9, 1.35):
+            b.cyl(r + 0.075, r + 0.075, 0.03, (tx, ty, drum + zz), "TowerShingleDark", segments=28)
+        for ang in range(0, 360, 30):
+            a = math.radians(ang + 15)
+            for size, off, mat in (((0.86, 0.1, 1.3), 0.06, "Trim"), ((0.64, 0.12, 1.08), 0.08, "Window")):
+                b.box(size, (tx + math.cos(a) * (r + off), ty + math.sin(a) * (r + off), drum + 1.0), mat, rot=(0, 0, a + math.pi / 2))
+        for ang, zz in ((-150, 2.9), (-90, 2.9), (-30, 2.9), (-120, 6.6), (-60, 6.6), (-90, 6.6 if sgn > 0 else 9.9)):
+            a = math.radians(ang)
+            rr = r + 0.07
+            for size, mat in (((0.72, 0.12, 1.6), "TowerStoneLight"), ((0.44, 0.16, 1.3), "Window")):
+                b.box(size, (tx + math.cos(a) * rr, ty + math.sin(a) * rr, base + zz), mat, rot=(0, 0, a + math.pi / 2))
+        # bell-cast conical roof: a shallow flared skirt, then the steep cone
+        ez = base + h
+        b.cyl(r + 1.03, r + 0.97, 0.14, (tx, ty, ez + 0.03), "TowerRoofDark", segments=28)
+        b.cyl(r + 0.95, r * 0.72, 1.1, (tx, ty, ez + 0.63), "TowerRoof", segments=28)
+        b.cyl(r * 0.72, 0.0, cone, (tx, ty, ez + 1.18 + cone / 2), "TowerRoof", segments=28)
+        b.sphere(0.22, (tx, ty, ez + 1.18 + cone), "Bell", subdiv=2)
+        b.loft([((tx, ty, ez + 1.1 + cone), 0.05, 0.05), ((tx, ty, ez + 2.3 + cone), 0.02, 0.02)], "Bell", segments=5, samples=1)
+
+    # --- the long gabled wing beyond the big tower ------------------------------------------------------
+    wx0, wx1 = span + 2 * 3.1 - 1.0, span + 2 * 3.1 + 5.9
+    wy0, wy1 = f + 1.3, f + 5.3
+    wyc, wcx = (wy0 + wy1) / 2, (wx0 + wx1) / 2
+    w_stone, w_eave = base + 4.5, base + 6.9
+    b.box((wx1 - wx0, wy1 - wy0, w_stone - base), (wcx, wyc, (w_stone + base) / 2), "TowerMortar")
+    rubble(b, wx0, wx1, base, w_stone - 0.25, wy0, rng)
+    b.box((wx1 - wx0 + 0.2, wy1 - wy0 + 0.2, 0.26), (wcx, wyc, w_stone - 0.13), "TowerStoneLight")
+    b.box((wx1 - wx0 + 0.1, wy1 - wy0 + 0.1, w_eave - w_stone), (wcx, wyc, (w_eave + w_stone) / 2), "TowerShingle")
+    k = 1
+    while w_stone + k * 0.3 < w_eave - 0.1:
+        b.box((wx1 - wx0 + 0.14, 0.03, 0.03), (wcx, wy0 - 0.06, w_stone + k * 0.3), "TowerShingleDark")
+        k += 1
+    for k in range(3):
+        wxk = wx0 + 1.3 + k * 2.1
+        wall_window(b, wxk, wy0 - 0.1, base + 2.3, 0.8, 1.5, arched=True, frame="TowerStoneLight")
+        wall_window(b, wxk, wy0 - 0.08, w_stone + 1.2, 0.8, 1.2)
+    half = (wy1 - wy0) / 2 + 0.55
+    b.box((wx1 - wx0 + 0.9, 2 * half + 0.1, 0.14), (wcx, wyc, w_eave + 0.02), "Trim")
+    b.prism([(-half, 0), (half, 0), (0, 3.0)], wx1 - wx0 + 0.8, (wcx, wyc, w_eave + 0.08), "TowerRoof")
+    for dx in (wx0 + 1.9, wx1 - 1.9):
+        b.box((1.15, 1.5, 1.1), (dx, wy0 + 0.55, w_eave + 0.85), "TowerShingle")
+        b.prism([(-0.8, 0), (0.8, 0), (0, 0.75)], 1.7, (dx, wy0 + 0.55, w_eave + 1.4), "TowerRoofDark", rot=(0, 0, math.pi / 2))
+        wall_window(b, dx, wy0 - 0.2, w_eave + 0.85, 0.55, 0.65)
+    b.box((0.9, 0.9, 4.6), (wx1 - 0.7, wyc + 0.6, w_eave + 2.0), "TowerMortar")
+    rubble(b, wx1 - 1.15, wx1 - 0.25, w_eave + 0.9, w_eave + 4.1, wyc + 0.15, rng)
+    b.box((1.15, 1.15, 0.2), (wx1 - 0.7, wyc + 0.6, w_eave + 4.35), "TowerStoneLight")
+
+    # --- a low stone lodge beyond the small tower ----------------------------------------------------------
+    lx1, lx0 = -(span + 2 * 2.6 - 1.0), -(span + 2 * 2.6 + 3.2)
+    ly0, ly1 = f + 1.5, f + 5.0
+    lcx, lyc = (lx0 + lx1) / 2, (ly0 + ly1) / 2
+    b.box((lx1 - lx0, ly1 - ly0, 4.0), (lcx, lyc, base + 2.0), "TowerMortar")
+    rubble(b, lx0, lx1, base, base + 3.8, ly0, rng)
+    b.box((lx1 - lx0 + 0.9, ly1 - ly0 + 0.9, 0.14), (lcx, lyc, base + 4.02), "Trim")
+    hip_roof(b, lcx, lyc, (lx1 - lx0) / 2 + 0.5, (ly1 - ly0) / 2 + 0.5, base + 4.08, 2.0, 0.6, "TowerRoof")
+    wall_window(b, lcx, ly0 - 0.1, base + 2.2, 0.8, 1.4, arched=True, frame="TowerStoneLight")
+
+    # the road runs through the arch, and a flag flies out front
+    b.box((5.6, 36.0, 0.06), (0, f + 16.0, base + 0.03), "Asphalt")
+    px = lx0 - 1.2
+    b.loft([((px, f + 0.6, base), 0.08, 0.08), ((px, f + 0.6, base + 12.0), 0.04, 0.04)], "Trim", segments=6, samples=1)
+    plate(b, [(px, f + 0.6, base + 11.8), (px, f + 0.6, base + 10.4), (px + 2.3, f + 0.6, base + 11.1)], 0.05, "AwningRed")
+
+
+def lighthouse(b):
+    """A lighthouse, white below and brown above, with the keeper's house and the oil house beside it."""
+    px, py, lz = 0.0, 0.0, 0.0
+    b.cyl(2.75, 2.6, 0.7, (px, py, lz + 0.35), "GraniteLight", segments=8)
+    b.cyl(2.45, 2.02, 7.0, (px, py, lz + 0.7 + 3.5), "LighthouseWhite", segments=8)
+    b.cyl(2.02, 1.62, 6.4, (px, py, lz + 7.7 + 3.2), "LighthouseBrown", segments=8)
+    gz = lz + 14.1
+    b.cyl(1.9, 2.5, 0.45, (px, py, gz + 0.2), "LanternBlack", segments=8)
+    for k in range(8):
+        a = k / 8 * math.tau + math.pi / 8
+        b.box((0.08, 0.08, 0.95), (px + math.cos(a) * 2.35, py + math.sin(a) * 2.35, gz + 0.9), "LanternBlack")
+    b.cyl(2.42, 2.42, 0.08, (px, py, gz + 1.38), "LanternBlack", segments=8)
+    b.cyl(1.3, 1.3, 2.1, (px, py, gz + 1.5), "LanternGlass", segments=8)
+    for k in range(8):
+        a = k / 8 * math.tau + math.pi / 8
+        b.box((0.1, 0.1, 2.1), (px + math.cos(a) * 1.3, py + math.sin(a) * 1.3, gz + 1.5), "LanternBlack")
+    b.cyl(1.65, 0.0, 1.5, (px, py, gz + 3.3), "LanternBlack", segments=8)
+    b.sphere(0.24, (px, py, gz + 4.15), "LanternBlack", subdiv=2)
+    for zz in (lz + 3.4, lz + 9.6):
+        b.box((0.6, 0.2, 1.1), (px, py - 2.2 + (zz - lz) * 0.062, zz), "Window")
+    b.box((6.0, 4.2, 3.0), (px + 6.4, py + 0.6, lz + 1.5), "LighthouseWhite")
+    b.prism([(-2.5, 0), (2.5, 0), (0, 1.8)], 6.6, (px + 6.4, py + 0.6, lz + 3.0), "RoofRed")
+    for k in range(3):
+        b.box((0.9, 0.12, 1.1), (px + 4.5 + k * 1.9, py - 1.52, lz + 1.7), "Window")
+    b.box((2.4, 2.2, 2.2), (px - 4.8, py + 0.8, lz + 0.9), "BrickRed")
+    b.prism([(-1.4, 0), (1.4, 0), (0, 1.0)], 2.8, (px - 4.8, py + 0.8, lz + 2.0), "SlateRoof")
+
+
+def deck(b):
+    """A deck on pilings, for whatever is built out over the water (the beach bar brings its own)."""
+    top = DECK_TOP
+    y0, y1, w = 11.6, 22.6, 18.0
+    b.box((w, y1 - y0, 0.2), (0, (y0 + y1) / 2, top - 0.1), "WoodLight")
+    for k in range(int(w) + 1):
+        b.box((0.04, y1 - y0, 0.02), (-w / 2 + k * 1.0, (y0 + y1) / 2, top + 0.005), "Piling")
+    for px in (-8.4, -4.2, 0.0, 4.2, 8.4):
+        for py in (12.1, 15.5, 18.9, 22.2):
+            b.cyl(0.22, 0.22, top + 0.4, (px, py, top / 2 - 0.3), "Piling", segments=8)
+    for a, c in ((-8.4, -4.2), (4.2, 8.4)):
+        b.loft([((a, 12.1, 0.15), 0.06, 0.06), ((c, 12.1, top - 0.3), 0.06, 0.06)], "Piling", segments=5, samples=1)
+
+    def rail(a, c):
+        a, c = Vector(a), Vector(c)
+        n = max(1, int((c - a).length / 1.2))
+        for i in range(n + 1):
+            pt = a.lerp(c, i / n)
+            b.box((0.1, 0.1, 1.0), (pt.x, pt.y, top + 0.5), "Trim")
+        mid = (a + c) / 2
+        size = (abs(c.x - a.x) + 0.1, abs(c.y - a.y) + 0.1, 0.08)
+        for zz in (1.0, 0.5):
+            b.box(size, (mid.x, mid.y, top + zz), "Trim")
+    rail((-w / 2 + 0.1, y0 + 0.1, 0), (-1.3, y0 + 0.1, 0))
+    rail((1.3, y0 + 0.1, 0), (w / 2 - 0.1, y0 + 0.1, 0))
+    rail((-w / 2 + 0.1, y0 + 0.1, 0), (-w / 2 + 0.1, y1 - 0.1, 0))
+    rail((w / 2 - 0.1, y0 + 0.1, 0), (w / 2 - 0.1, y1 - 0.1, 0))
+    b.box((2.4, 3.6, 0.16), (0, y0 - 1.5, top / 2 - 0.05), "WoodLight", rot=(0.52, 0, 0))
+
+
+def cottage_kind(b):
+    """A plain shingled cottage with a porch: somebody's house, or a filler between the signs."""
+    cottage(b, 0.0, SPOT_FRONT_Y + 1.9 + 2.9, 8.0, 5.8, 4.2, "Shingle", random.Random(7), porch=True)
+
+
+def brewery(b):
+    """A brewery in an old brick mill: arched windows, a roll-up door, steel tanks and a chimney."""
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    w, d, h = 9.6, 5.6, 5.2
+    y = f + d / 2
+    b.box((w, d, h), (0, y, base + h / 2), "BrickRed")
+    for k in range(1, 12):
+        b.box((w + 0.02, 0.03, 0.03), (0, f - 0.01, base + k * 0.43), "DiveBrick")
+    half = d / 2 + 0.4
+    b.prism([(-half, 0), (half, 0), (0, 1.9)], w + 0.7, (0, y, base + h), "SlateRoofDark")
+    b.box((w + 0.8, d + 0.9, 0.16), (0, y, base + h), "GraniteLight")
+    b.box((2.6, 0.1, 3.0), (-2.7, f - 0.02, base + 1.5), "LanternBlack")          # roll-up door
+    b.box((2.3, 0.12, 2.8), (-2.7, f - 0.04, base + 1.4), "Steel")
+    for k in range(1, 6):
+        b.box((2.3, 0.14, 0.04), (-2.7, f - 0.05, base + k * 0.47), "Metal")
+    for wx in (0.2, 2.0):
+        wall_window(b, wx, f - 0.02, base + 1.75, 1.05, 1.7, arched=True, frame="GraniteLight", glass="WarmGlass")
+    for wx in (-3.6, -1.8, 0.2, 2.0, 3.8):
+        wall_window(b, wx, f - 0.02, base + 4.0, 0.7, 0.75, arched=True, frame="GraniteLight")
+    b.box((1.1, 0.1, 2.25), (3.8, f - 0.02, base + 1.12), "GraniteLight")
+    b.box((0.9, 0.12, 2.1), (3.8, f - 0.04, base + 1.05), "WoodDark")
+    top = sign_board(b, "Brewery", 0, f - 0.1, base + h + 0.25, SIGN_W["Brewery"], frame="LanternBlack", legs_to=base + h)
+    for ty in (f + 1.3, f + 3.6):   # fermenters beside the building
+        tx = w / 2 + 1.35
+        b.cyl(0.95, 0.95, 3.6, (tx, ty, base + 2.7), "Steel", segments=18)
+        b.cyl(0.2, 0.95, 0.9, (tx, ty, base + 0.45 + 0.0), "Steel", segments=18)
+        b.cyl(0.95, 0.25, 0.6, (tx, ty, base + 4.8), "Steel", segments=18)
+        for zz in (1.6, 2.7, 3.8):
+            b.cyl(0.97, 0.97, 0.07, (tx, ty, base + zz), "Metal", segments=18)
+        for a in (0.6, 2.2, 3.8, 5.4):
+            b.box((0.09, 0.09, 1.0), (tx + math.cos(a) * 0.8, ty + math.sin(a) * 0.8, base + 0.5), "Metal")
+    cx2, cy2 = -w / 2 + 0.9, f + d - 0.9   # the mill chimney
+    b.cyl(0.62, 0.45, 6.2, (cx2, cy2, base + h + 2.4), "BrickRed", segments=10)
+    b.cyl(0.55, 0.55, 0.3, (cx2, cy2, base + h + 5.55), "GraniteLight", segments=10)
+    return top
+
+
+def pizzeria(b):
+    """A pizza parlour: cream walls, a green, white and red awning, and a slice the size of a rowboat on the roof."""
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    w, d, h = 8.6, 5.0, 3.6
+    y = f + d / 2
+    b.box((w, d, h), (0, y, base + h / 2), "LanesCream")
+    b.box((w + 0.06, d + 0.06, 0.9), (0, y, base + 0.45), "BrickRed")
+    b.box((w + 0.3, d + 0.3, 0.4), (0, y, base + h + 0.2), "AwningGreen")
+    roof = base + h + 0.4
+    b.box((1.25, 0.1, 2.3), (0, f - 0.04, base + 1.15), "Trim")
+    b.box((1.0, 0.12, 2.15), (0, f - 0.06, base + 1.07), "AwningRed")
+    for sx in (-1, 1):
+        b.box((2.6, 0.1, 1.5), (sx * 2.75, f - 0.04, base + 1.9), "Trim")
+        b.box((2.35, 0.12, 1.25), (sx * 2.75, f - 0.06, base + 1.9), "WarmGlass")
+        b.box((0.07, 0.14, 1.25), (sx * 2.75, f - 0.08, base + 1.9), "Trim")
+    n = 12
+    sw = (w - 0.4) / n
+    for k in range(n):
+        b.box((sw, 1.5, 0.08), (-(w - 0.4) / 2 + sw * (k + 0.5), f - 0.7, base + 3.05), ("AwningGreen", "Trim", "AwningRed")[k % 3], rot=(0.3, 0, 0))
+    top = sign_board(b, "Pizzeria", -0.75, f - 0.1, roof + 0.2, SIGN_W["Pizzeria"], frame="AwningGreen", legs_to=roof)
+    sx, sy = 3.65, f + 0.5
+    b.box((0.16, 0.16, 0.8), (sx, sy + 0.12, roof + 0.4), "LanternBlack")
+    plate(b, [(sx - 0.85, sy, roof + 2.75), (sx + 0.85, sy, roof + 2.75), (sx, sy, roof + 0.55)], 0.16, "Cheese")
+    b.loft([((sx - 0.95, sy, roof + 2.85), 0.2, 0.2), ((sx + 0.95, sy, roof + 2.85), 0.2, 0.2)], "Doughboy", segments=8, samples=2)
+    for ox, oz in ((-0.3, 2.3), (0.33, 2.1), (0.0, 1.55)):
+        b.cyl(0.19, 0.19, 0.08, (sx + ox, sy - 0.1, roof + oz), "RoofRed", rot=(math.pi / 2, 0, 0), segments=12)
+    return top
+
+
+def ice_cream(b):
+    """An ice cream stand: pink and mint, two serving windows, and a cone as tall as the roof beside it."""
+    base, f = LAND_TOP, SPOT_FRONT_Y
+    w, d, h = 6.4, 4.4, 3.2
+    y = f + d / 2
+    b.box((w, d, h), (0, y, base + h / 2), "Pink")
+    b.box((w + 0.06, d + 0.06, 1.0), (0, y, base + 0.5), "Mint")
+    half = d / 2 + 0.4
+    b.prism([(-half, 0), (half, 0), (0, 1.5)], w + 0.8, (0, y, base + h), "Mint")
+    b.box((w + 0.9, d + 0.9, 0.14), (0, y, base + h), "Trim")
+    for sx in (-1, 1):
+        b.box((1.95, 0.1, 1.3), (sx * 1.45, f - 0.02, base + 1.9), "Trim")
+        b.box((1.7, 0.12, 1.05), (sx * 1.45, f - 0.04, base + 1.9), "Window")
+    b.box((5.3, 0.6, 0.1), (0, f - 0.3, base + 1.18), "Trim")
+    n = 10
+    sw = (w - 0.4) / n
+    for k in range(n):
+        b.box((sw, 1.3, 0.08), (-(w - 0.4) / 2 + sw * (k + 0.5), f - 0.6, base + 2.75), "Pink" if k % 2 == 0 else "Trim", rot=(0.3, 0, 0))
+    top = sign_board(b, "IceCream", 0, f - 0.1, base + h + 0.25, SIGN_W["IceCream"], frame="Mint", legs_to=base + h)
+    cx2, cy2 = w / 2 + 1.25, f + 0.9   # the cone
+    b.cyl(0.5, 0.4, 0.3, (cx2, cy2, base + 0.15), "Trim", segments=12)
+    b.cyl(0.1, 0.1, 0.9, (cx2, cy2, base + 0.6), "Metal", segments=8)
+    b.cyl(0.05, 0.8, 2.3, (cx2, cy2, base + 2.0), "Doughboy", segments=16)
+    b.cyl(0.84, 0.84, 0.12, (cx2, cy2, base + 3.15), "WoodLight", segments=16)
+    b.sphere(0.82, (cx2, cy2, base + 3.55), "Pink", subdiv=3, bump=0.08, bump_scale=2.0, seed=4.0)
+    b.sphere(0.7, (cx2 + 0.05, cy2, base + 4.45), "Mint", subdiv=3, bump=0.08, bump_scale=2.0, seed=8.0)
+    b.sphere(0.56, (cx2, cy2, base + 5.2), "Trim", subdiv=3, bump=0.08, bump_scale=2.0, seed=2.0)
+    b.sphere(0.2, (cx2, cy2, base + 5.82), "AwningRed", subdiv=2)
+    return top
+
+
+# name -> (how it is built, the middle of its front at ground level in the coordinates it is built in).
+# "Deck" is not a building: the app puts it under anything else that stands over the water.
+KINDS = (
+    ("Market", market, MARKET_ORIGIN),
+    ("ClamShack", iggys, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("Tavern", charlie_os, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("Bowling", old_mountain_lanes, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("Dive", bobby_gs, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("BeachBar", ocean_mist, (0, 15.8, DECK_TOP)),
+    ("Towers", towers, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("Lighthouse", lighthouse, (0, -2.75, 0)),
+    ("Cottage", cottage_kind, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("Brewery", brewery, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("Pizzeria", pizzeria, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("IceCream", ice_cream, (0, SPOT_FRONT_Y, LAND_TOP)),
+    ("Deck", deck, (0, 15.8, DECK_TOP)),
+)
+
+
+def build_kinds():
+    """Every building as its own object at the scene origin, its sign empties as its children."""
+    for name, build, origin in KINDS:
+        kb = Builder("Kind" + name)
+        before = {o.name for o in bpy.data.objects}
+        build(kb)
+        obj = kb.finish(origin=origin)
+        for o in list(bpy.data.objects):
+            if o.name not in before and o is not obj:
+                at = o.location.copy()
+                o.parent = obj
+                o.location = at - Vector(origin)
+        obj.location = (0, 0, 0)
+    bpy.context.view_layer.update()
+
+
+def stand(kind, spot):
+    """Previews only: put a building on a spot (the app does this for real)."""
+    bpy.data.objects["Kind" + kind].location = SLOTS[spot][0] if spot else (0, 0, -900)
+
+
+def shifted(b, dx, build):
+    """Run `build`, then slide everything it added (mesh and empties) along X by dx."""
+    # New vertices are found by a mark, not by position in the vertex list: primitives that weld
+    # vertices (a cone's tip) leave gaps that later vertices fill, so list order is not build order.
+    for v in b.bm.verts:
+        v[b.mark] = 1
+    before = {o.name for o in bpy.data.objects}
+    build()
+    for v in b.bm.verts:
+        if v[b.mark] == 0:
+            v.co.x += dx
+    for o in bpy.data.objects:
+        if o.name not in before:
+            o.location.x += dx
+    bpy.context.view_layer.update()
 
 
 def build_coast():
@@ -723,7 +1387,7 @@ def build_coast():
     b = Builder("CoastStatic")
 
     # --- rope-and-piling fence on the far side of the course -------------------------------------
-    fence_y, x0, x1, step = 7.1, -22.0, 58.0, 3.2
+    fence_y, x0, x1, step = 7.1, -22.0, COURSE + 40.0, 3.2
     posts = []
     x = x0
     while x <= x1 + 0.01:
@@ -738,7 +1402,7 @@ def build_coast():
                    "Rope", segments=6, samples=4, cap=(0, 0))
 
     # --- land: granite seawall, sidewalk, Ocean Road ---------------------------------------------
-    back, far_x = 260.0, 320.0
+    back, far_x = 260.0, COURSE + 190.0
     aw = PLAZA_X - SEA_EDGE_X
     acx = (PLAZA_X + SEA_EDGE_X) / 2
     b.box((aw, back - SEAWALL_Y, LAND_TOP), (acx, (back + SEAWALL_Y) / 2, LAND_TOP / 2), "Granite")
@@ -779,107 +1443,52 @@ def build_coast():
     wall_face(SEA_EDGE_X, PLAZA_X, SEAWALL_Y, True, -1)          # facing the beach
     wall_face(SEAWALL_Y, 80.0, SEA_EDGE_X, False, -1)            # facing the sea
     wall_face(SEAWALL_Y, PLAZA_BACK_Y, PLAZA_X, False, 1)        # step down to the plaza
-    wall_face(PLAZA_X, 90.0, PLAZA_BACK_Y, True, -1)             # behind the market
-    for lxp in (-1.5, 4.5, 16.0, 22.0):  # old-style street lamps along the walk
+    wall_face(PLAZA_X, PLAZA_X + 66.0, PLAZA_BACK_Y, True, -1)    # behind the market
+    lamps, lxp = [], SEA_EDGE_X + 2.5
+    while lxp < PLAZA_X - 1.5:
+        lamps.append(lxp)
+        lxp += 11.0
+    for lxp in lamps:  # old-style street lamps along the walk
         b.loft([((lxp, SEAWALL_Y + 1.7, LAND_TOP), 0.09, 0.09), ((lxp, SEAWALL_Y + 1.7, LAND_TOP + 3.1), 0.06, 0.06)], "LanternBlack", segments=6, samples=1)
         b.sphere(0.3, (lxp, SEAWALL_Y + 1.7, LAND_TOP + 3.35), "LanternGlass", subdiv=2)
         b.cyl(0.2, 0.05, 0.16, (lxp, SEAWALL_Y + 1.7, LAND_TOP + 3.7), "LanternBlack", segments=8)
-    empty("VenueSign", (13.5, SEAWALL_Y - 0.12, 0.98))
+    for k, sign_x in enumerate(SIGN_XS):
+        empty("VenueSign" if k == 0 else f"VenueSign{k + 1}", (sign_x, SEAWALL_Y - 0.12, 0.98))
 
-    # --- The Towers --------------------------------------------------------------------------------
-    cx, ty0, ty1 = 10.0, 24.6, 28.6
-    tyc, tdepth = (ty0 + ty1) / 2, ty1 - ty0
-    base = LAND_TOP
-    half_open, spring, top = 2.9, base + 3.3, base + 9.2
-    span = 4.3
-
-    def slab(profile_xz, depth, y_centre, mat):
-        # profile in (world x offset from cx, world z); prism() extrudes along local X, so rotate it onto Y
-        b.prism([(-(px), pz) for px, pz in profile_xz], depth, (cx, y_centre, 0), mat, rot=(0, 0, math.pi / 2))
-
-    for sgn in (-1, 1):
-        a, c = sgn * half_open, sgn * span
-        slab([(min(a, c), base), (max(a, c), base), (max(a, c), top), (min(a, c), top)], tdepth, tyc, "Granite")
-    steps = 14
-    for i in range(steps):
-        xa = -half_open + 2 * half_open * i / steps
-        xb = -half_open + 2 * half_open * (i + 1) / steps
-        za = spring + math.sqrt(max(0.0, half_open ** 2 - xa ** 2))
-        zb = spring + math.sqrt(max(0.0, half_open ** 2 - xb ** 2))
-        slab([(xa, za), (xb, zb), (xb, top), (xa, top)], tdepth, tyc, "Granite")
-    for i in range(steps):  # voussoir ring, proud of the wall
-        a0 = math.pi * i / steps
-        a1 = math.pi * (i + 1) / steps
-        r0, r1 = half_open, half_open + 0.62
-        slab([(r0 * math.cos(a0), spring + r0 * math.sin(a0)), (r1 * math.cos(a0), spring + r1 * math.sin(a0)),
-              (r1 * math.cos(a1), spring + r1 * math.sin(a1)), (r0 * math.cos(a1), spring + r0 * math.sin(a1))],
-             tdepth + 0.3, tyc, "GraniteLight" if i % 2 == 0 else "Granite")
-    for sgn in (-1, 1):  # impost blocks under the arch ring
-        b.box((0.8, tdepth + 0.34, 0.4), (cx + sgn * (half_open + 0.25), tyc, spring - 0.1), "GraniteLight")
-    b.box((2 * span + 0.3, tdepth + 0.3, 0.35), (cx, tyc, top - 0.1), "GraniteLight")
-    # gallery above the arch with a row of arched windows, then the slate roof and centre dormer
-    gal_h = 2.5
-    b.box((2 * span, tdepth + 0.1, gal_h), (cx, tyc, top + gal_h / 2), "Shingle")
-    for k in range(5):
-        wx = cx - 2.8 + k * 1.4
-        for yy, sgn in ((ty0 - 0.08, 1), (ty1 + 0.08, -1)):
-            b.box((0.95, 0.1, 1.2), (wx, yy, top + 1.0), "Trim")
-            b.cyl(0.475, 0.475, 0.1, (wx, yy, top + 1.6), "Trim", rot=(math.pi / 2, 0, 0), segments=14)
-            b.box((0.7, 0.14, 1.1), (wx, yy - sgn * 0.01, top + 1.0), "Window")
-            b.cyl(0.35, 0.35, 0.14, (wx, yy - sgn * 0.01, top + 1.55), "Window", rot=(math.pi / 2, 0, 0), segments=14)
-    roof_z = top + gal_h
-    b.prism([(-2.75, 0), (2.75, 0), (0, 2.9)], 2 * span + 0.2, (cx, tyc, roof_z), "SlateRoof")
-    b.box((2 * span + 0.4, tdepth + 1.0, 0.16), (cx, tyc, roof_z), "Trim")
-    b.box((2.2, 1.9, 1.5), (cx, ty0 + 0.75, roof_z + 0.85), "Shingle")
-    b.prism([(-1.35, 0), (1.35, 0), (0, 1.1)], 2.3, (cx, ty0 + 0.75, roof_z + 1.6), "SlateRoofDark", rot=(0, 0, math.pi / 2))
-    b.box((1.1, 0.1, 0.9), (cx, ty0 - 0.22, roof_z + 0.9), "Window")
-    # the two round towers with conical slate roofs
-    tr, th = 2.75, 11.6
-    for sgn in (-1, 1):
-        tx = cx + sgn * (span + tr - 0.55)
-        b.cyl(tr + 0.25, tr + 0.1, 0.8, (tx, tyc, base + 0.4), "GraniteLight", segments=24)
-        b.cyl(tr, tr - 0.12, th, (tx, tyc, base + th / 2), "Granite", segments=24)
-        for zz in (base + 4.3, base + 8.6):
-            b.cyl(tr + 0.02, tr + 0.02, 0.22, (tx, tyc, zz), "GraniteDark", segments=24)
-        b.cyl(tr + 0.2, tr + 0.3, 0.6, (tx, tyc, base + th + 0.2), "GraniteLight", segments=24)
-        b.cyl(tr + 0.75, 0.0, 5.6, (tx, tyc, base + th + 0.5 + 2.8), "SlateRoof", segments=24)
-        b.cyl(tr + 0.8, tr + 0.7, 0.18, (tx, tyc, base + th + 0.55), "SlateRoofDark", segments=24)
-        b.sphere(0.24, (tx, tyc, base + th + 6.2), "Bell", subdiv=2)
-        b.loft([((tx, tyc, base + th + 6.0), 0.05, 0.05), ((tx, tyc, base + th + 7.4), 0.03, 0.03)], "Bell", segments=5, samples=1)
-        for ang in (-150, -120, -90, -60, -30, 30, 90, 150):
-            a = math.radians(ang)
-            for zz, hh in ((base + 2.6, 1.3), (base + 6.4, 1.5), (base + 10.1, 1.1)):
-                r = tr - 0.12 * (zz - base) / th + 0.03
-                b.box((0.62, 0.16, hh), (tx + math.cos(a) * r, tyc + math.sin(a) * r, zz), "Window", rot=(0, 0, a + math.pi / 2))
-                b.box((0.82, 0.12, 0.16), (tx + math.cos(a) * r, tyc + math.sin(a) * r, zz - hh / 2 - 0.08), "GraniteLight", rot=(0, 0, a + math.pi / 2))
-        # a low stone wing beyond each tower
-        wx = tx + sgn * (tr + 0.9)
-        b.box((2.6, 3.6, 4.4), (wx, tyc + 0.2, base + 2.2), "Granite")
-        b.prism([(-2.2, 0), (2.2, 0), (0, 1.9)], 3.1, (wx, tyc + 0.2, base + 4.4), "SlateRoof")
-        b.box((0.8, 0.12, 1.3), (wx, tyc - 1.62, base + 2.3), "Window")
-    # the road runs through the arch
-    b.box((4.6, back - PLAZA_BACK_Y, 0.06), (cx, (back + PLAZA_BACK_Y) / 2, LAND_TOP + 0.03), "Asphalt")
-    b.loft([((cx - span - 0.4, ty0 - 0.6, base), 0.07, 0.07), ((cx - span - 0.4, ty0 - 0.6, base + 16.5), 0.04, 0.04)], "Trim", segments=6, samples=1)
-    plate(b, [(cx - span - 0.4, ty0 - 0.6, base + 16.3), (cx - span - 0.4, ty0 - 0.6, base + 14.9), (cx - span + 1.9, ty0 - 0.6, base + 15.6)], 0.05, "AwningRed")
-
-    # --- Boon Street Market at the finish ------------------------------------------------------------
-    market(b, rng)
+    # --- the square at the finish; the buildings themselves are separate objects (build_kinds) ---------
+    plaza(b)
+    spot_xs = [sx for sx, _ in SPOTS.values()]
 
     # --- shingle cottages and trees ----------------------------------------------------------------
-    cottage(b, 30.5, 32.0, 8.0, 6.0, 4.2, "Shingle", rng)
-    cottage(b, 44.0, 34.0, 7.0, 5.6, 3.9, "ShingleBlue", rng)
-    cottage(b, 57.5, 31.0, 8.6, 6.2, 4.4, "Trim", rng)
-    cottage(b, 72.0, 33.0, 7.2, 5.6, 4.0, "Shingle", rng, porch=False)
-    for tx, ty, sc, tall in ((0.5, 38.0, 1.6, False), (-1.0, 50.0, 1.8, True), (20.5, 39.0, 1.7, False), (10.0, 52.0, 1.9, False),
-                             (24.5, 30.0, 1.1, False), (37.5, 40.0, 1.6, True), (51.0, 41.0, 1.8, False), (64.5, 38.0, 1.6, True),
-                             (80.0, 30.0, 1.6, False), (88.0, 40.0, 1.8, True), (97.0, 28.0, 1.5, False), (30.0, 54.0, 1.9, False),
-                             (60.0, 56.0, 2.0, False), (110.0, 36.0, 1.7, False)):
-        bushy_tree(b, tx, ty, sc, rng, tall, base=LAND_TOP)
+    walls = ("Shingle", "ShingleBlue", "Trim")
+    x, k = SEA_EDGE_X + 9.0, 0
+    while x < PLAZA_X - 6:  # a street of cottages behind Ocean Road
+        if any(abs(x - sx) < 10.5 for sx in spot_xs):
+            for _ in range(5):  # keep the rest of the street exactly where it was
+                rng.random()
+        elif abs(x - TOWERS_X) > 19:
+            cottage(b, x, 32.0 + rng.random() * 3.0, 7.0 + rng.random() * 1.6, 5.6 + rng.random() * 0.6,
+                    3.9 + rng.random() * 0.5, walls[k % 3], rng, porch=k % 4 != 3)
+        x += 13.5 + rng.random() * 3.0
+        k += 1
+    for hx, hy, w, d, h, wall, porch in ((30.5, 32.0, 8.0, 6.0, 4.2, "Shingle", True), (44.0, 34.0, 7.0, 5.6, 3.9, "ShingleBlue", True),
+                                         (57.5, 31.0, 8.6, 6.2, 4.4, "Trim", True), (72.0, 33.0, 7.2, 5.6, 4.0, "Shingle", False)):
+        cottage(b, hx + MARKET_SHIFT, hy, w, d, h, wall, rng, porch=porch)  # behind the market
+    x = SEA_EDGE_X + 3.0
+    while x < far_x - 20:
+        if abs(x - TOWERS_X) > 4.0:
+            bushy_tree(b, x, 39.0 + rng.random() * 17.0, 1.5 + rng.random() * 0.5, rng, rng.random() < 0.3, base=LAND_TOP)
+        x += 6.5 + rng.random() * 5.0
+    for tx, ty, sc in ((TOWERS_X - 15.0, 29.5, 1.2), (TOWERS_X + 15.5, 29.8, 1.3), (PLAZA_X + 0.5, 30.0, 1.1)):
+        bushy_tree(b, tx, ty, sc, rng, False, base=LAND_TOP)
     for tx, ty, sc in ((53.5, 17.0, 1.25), (60.5, 12.5, 1.0), (66.0, 18.5, 1.4)):
-        bushy_tree(b, tx, ty, sc, rng, False, base=0.05)
-    for hx, hy, r, mat in ((70, 95, 40, "Hill"), (10, 115, 46, "Hill"), (150, 100, 50, "HillFar"), (50, 170, 60, "HillFar"),
-                           (230, 120, 60, "HillFar")):
-        b.sphere(r, (hx, hy, LAND_TOP - r * 0.16), mat, scale=(1.6, 1.0, 0.34), subdiv=3)
+        bushy_tree(b, tx + MARKET_SHIFT, ty, sc, rng, False, base=0.05)
+    for k, hx in enumerate(range(100, 480, 62)):
+        r = 40 + (k % 3) * 5
+        b.sphere(r, (hx, 96 + (k % 2) * 20, LAND_TOP - r * 0.16), "Hill", scale=(1.6, 1.0, 0.34), subdiv=3)
+    for k, hx in enumerate(range(130, 560, 105)):
+        r = 56 + (k % 2) * 6
+        b.sphere(r, (hx, 165 + (k % 2) * 18, LAND_TOP - r * 0.16), "HillFar", scale=(1.6, 1.0, 0.34), subdiv=3)
 
     # --- shoreline rocks at the seawall corner ------------------------------------------------------
     for _ in range(18):
@@ -890,7 +1499,7 @@ def build_coast():
                  bump=0.35, bump_scale=1.1, seed=rng.random() * 40)
 
     # --- Point Judith Lighthouse on its rocky point --------------------------------------------------
-    px, py = -40.0, 50.0
+    px, py = POINT[0], POINT[1]
     for _ in range(26):
         a = rng.random() * math.tau
         rr = 0.75 + rng.random() * 0.4
@@ -898,30 +1507,9 @@ def build_coast():
         b.sphere(r, (px - 1 + math.cos(a) * 13 * rr, py + math.sin(a) * 7.5 * rr, r * 0.2), "Rock" if rng.random() < 0.55 else "RockDark",
                  scale=(1.25, 1.0, 0.7), subdiv=2, bump=0.35, bump_scale=0.6, seed=rng.random() * 40)
     b.sphere(11.5, (px - 1, py, 0.2), "Hill", scale=(1.15, 0.62, 0.2), subdiv=3)
-    lz = 2.2
-    b.cyl(2.75, 2.6, 0.7, (px, py, lz + 0.35), "GraniteLight", segments=8)
-    b.cyl(2.45, 2.02, 7.0, (px, py, lz + 0.7 + 3.5), "LighthouseWhite", segments=8)
-    b.cyl(2.02, 1.62, 6.4, (px, py, lz + 7.7 + 3.2), "LighthouseBrown", segments=8)
-    gz = lz + 14.1
-    b.cyl(1.9, 2.5, 0.45, (px, py, gz + 0.2), "LanternBlack", segments=8)
-    for k in range(8):
-        a = k / 8 * math.tau + math.pi / 8
-        b.box((0.08, 0.08, 0.95), (px + math.cos(a) * 2.35, py + math.sin(a) * 2.35, gz + 0.9), "LanternBlack")
-    b.cyl(2.42, 2.42, 0.08, (px, py, gz + 1.38), "LanternBlack", segments=8)
-    b.cyl(1.3, 1.3, 2.1, (px, py, gz + 1.5), "LanternGlass", segments=8)
-    for k in range(8):
-        a = k / 8 * math.tau + math.pi / 8
-        b.box((0.1, 0.1, 2.1), (px + math.cos(a) * 1.3, py + math.sin(a) * 1.3, gz + 1.5), "LanternBlack")
-    b.cyl(1.65, 0.0, 1.5, (px, py, gz + 3.3), "LanternBlack", segments=8)
-    b.sphere(0.24, (px, py, gz + 4.15), "LanternBlack", subdiv=2)
-    for zz in (lz + 3.4, lz + 9.6):
-        b.box((0.6, 0.2, 1.1), (px, py - 2.2 + (zz - lz) * 0.062, zz), "Window")
-    b.box((6.0, 4.2, 3.0), (px + 6.4, py + 0.6, lz + 1.5), "LighthouseWhite")
-    b.prism([(-2.5, 0), (2.5, 0), (0, 1.8)], 6.6, (px + 6.4, py + 0.6, lz + 3.0), "RoofRed")
-    for k in range(3):
-        b.box((0.9, 0.12, 1.1), (px + 4.5 + k * 1.9, py - 1.52, lz + 1.7), "Window")
-    b.box((2.4, 2.2, 2.2), (px - 4.8, py + 0.8, lz + 0.9), "BrickRed")
-    b.prism([(-1.4, 0), (1.4, 0), (0, 1.0)], 2.8, (px - 4.8, py + 0.8, lz + 2.0), "SlateRoof")
+    # a stone terrace for whatever stands on the point (the lighthouse, to begin with)
+    b.box((19.0, 8.6, 1.6), (px + 1.6, py, POINT[2] - 0.8), "Granite")
+    b.box((19.4, 9.0, 0.2), (px + 1.6, py, POINT[2] - 0.1), "GraniteLight")
     # low land running off behind the point, and the far shore across the bay
     for hx, hy, r, mat in ((-84, 80, 30, "Hill"), (-135, 72, 34, "Hill"), (-200, 86, 40, "HillFar"),
                            (-120, 420, 70, "HillFar"), (-300, 440, 90, "HillFar"), (-480, 430, 80, "HillFar")):
@@ -930,65 +1518,64 @@ def build_coast():
         bushy_tree(b, tx, ty, sc, rng, False, base=2.0)
 
     # --- on the beach, between the rope fence and the water / seawall ----------------------------------
-    umbrella(b, -19.5, 9.6, ("UmbrellaYellow", "Trim"), rng, towel="Teal")
-    umbrella(b, -12.8, 10.3, ("UmbrellaRed", "Trim"), rng, towel="UmbrellaBlue")
-    umbrella(b, 0.2, 10.6, ("UmbrellaBlue", "UmbrellaYellow"), rng, towel="Flower1")
-    umbrella(b, 8.6, 10.2, ("UmbrellaTeal", "Trim"), rng, towel="Flower2")
-    umbrella(b, 17.6, 10.6, ("UmbrellaRed", "UmbrellaYellow"), rng, towel="Teal")
-    b.sphere(0.34, (2.4, 9.4, 0.34), "AwningRed", subdiv=2)
-    b.sphere(0.345, (2.4, 9.4, 0.34), "Trim", scale=(1, 0.38, 1), subdiv=2)
-    # surfboards against the seawall
-    for k, mat in enumerate(("UmbrellaYellow", "Teal", "AwningRed", "Trim", "UmbrellaBlue")):
-        sx = 3.6 + k * 0.95
-        b.sphere(1.0, (sx, SEAWALL_Y - 0.55, 1.2), mat, scale=(0.3, 0.055, 1.22), rot=(-0.3, 0, (k - 2) * 0.06), subdiv=3)
-        b.box((0.05, 0.02, 2.0), (sx, SEAWALL_Y - 0.62, 1.2), "Trim" if mat != "Trim" else "Teal", rot=(-0.3, 0, (k - 2) * 0.06))
-    # lifeguard chair by the water
-    gx, gy = -9.2, 11.4
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            b.loft([((gx + sx * 0.95, gy + sy * 0.95, 0), 0.07, 0.07), ((gx + sx * 0.55, gy + sy * 0.55, 2.3), 0.06, 0.06)],
-                   "Trim", segments=4, samples=1, cap=(0, 0))
-    for zz, r in ((0.8, 0.84), (1.55, 0.7)):
-        for sx, sy, w, d in ((0, -1, 1, 0), (0, 1, 1, 0), (-1, 0, 0, 1), (1, 0, 0, 1)):
-            b.box((2 * r * w + 0.1, 2 * r * d + 0.1, 0.1), (gx + sx * r, gy + sy * r, zz), "Trim")
-    b.box((1.5, 1.5, 0.12), (gx, gy, 2.33), "Trim")
-    b.box((1.3, 0.12, 1.1), (gx, gy + 0.62, 2.9), "Trim")
-    for sx in (-1, 1):
-        b.box((0.12, 1.3, 0.12), (gx + sx * 0.66, gy, 2.85), "Trim")
-    b.loft([((gx - 0.1, gy - 0.72, 2.42), 0.13, 0.13), ((gx + 0.5, gy - 0.72, 2.42), 0.11, 0.11)], "AwningRed", segments=8, samples=1)
-    b.loft([((gx + 0.7, gy + 0.7, 2.3), 0.035, 0.035), ((gx + 0.7, gy + 0.7, 4.6), 0.03, 0.03)], "Trim", segments=5, samples=1)
-    plate(b, [(gx + 0.7, gy + 0.7, 4.55), (gx + 0.7, gy + 0.7, 3.85), (gx + 1.7, gy + 0.7, 4.2)], 0.04, "Leaf2")
-    # lobster traps and buoys
-    for row, n in ((0, 3), (1, 2), (2, 1)):
-        for k in range(n):
-            tx = -1.6 + (k - (n - 1) / 2) * 1.08
-            tz = 0.26 + row * 0.5
-            b.box((1.0, 0.62, 0.46), (tx, 12.6, tz), "Trap")
-            b.box((1.04, 0.66, 0.06), (tx, 12.6, tz + 0.22), "TrapDark")
-            b.box((1.04, 0.66, 0.06), (tx, 12.6, tz - 0.22), "TrapDark")
-            for sx in (-0.5, 0, 0.5):
-                b.box((0.05, 0.66, 0.46), (tx + sx, 12.6, tz), "TrapDark")
-    for k, (m1, m2) in enumerate((("BuoyRed", "Trim"), ("BuoyYellow", "BuoyBlue"), ("Trim", "BuoyRed"), ("BuoyBlue", "BuoyYellow"))):
-        bx2, by2 = -3.4 + k * 0.52, 11.7 + (k % 2) * 0.35
-        b.loft([((bx2, by2, 0.12), 0.16, 0.16), ((bx2 + 0.05, by2, 0.5), 0.19, 0.19), ((bx2 + 0.1, by2, 0.85), 0.07, 0.07)], m1, segments=10, samples=3)
-        b.cyl(0.195, 0.195, 0.14, (bx2 + 0.05, by2, 0.48), m2, segments=10)
-        b.loft([((bx2 + 0.1, by2, 0.8), 0.03, 0.03), ((bx2 + 0.16, by2, 1.25), 0.03, 0.03)], "Piling", segments=5, samples=1)
-    # a dory pulled up on the sand
-    dc, drot = boat_hull(b, -16.4, 10.4, 4.0, 1.5, "Teal", heading=2.8, stripe="Trim", height=0.95)
-    b.sphere(1.0, (-16.4, 10.4, 0.86), "WoodDark", scale=(1.55, 0.52, 0.06), rot=(0, 0, 2.8), subdiv=2)
-    for lxo in (-0.8, 0.5):
-        b.box((0.3, 1.1, 0.06), tuple(dc + drot @ Vector((lxo, 0, 0.9))), "WoodLight", rot=(0, 0, 2.8))
-    # sandcastle
-    scx, scy = 13.0, 9.5
-    b.cyl(1.0, 0.85, 0.5, (scx, scy, 0.25), "Sand", segments=14)
-    for sx, sy in ((-0.6, -0.6), (0.6, -0.6), (-0.6, 0.6), (0.6, 0.6), (0, 0)):
-        h = 1.25 if (sx, sy) == (0, 0) else 0.85
-        b.cyl(0.26, 0.22, h, (scx + sx, scy + sy, 0.5 + h / 2), "Sand", segments=10)
-        b.cyl(0.28, 0.0, 0.4, (scx + sx, scy + sy, 0.5 + h + 0.2), "Sand", segments=10)
-    b.loft([((scx, scy, 2.1), 0.02, 0.02), ((scx, scy, 2.7), 0.02, 0.02)], "Trim", segments=4, samples=1)
-    plate(b, [(scx, scy, 2.7), (scx, scy, 2.42), (scx + 0.42, scy, 2.56)], 0.03, "AwningRed")
-    # low dunes with beach grass
-    for dx, dy, r in ((-22.5, 9.4, 2.2), (-6.0, 8.7, 1.2), (5.2, 8.6, 1.1), (21.0, 8.8, 1.3), (62.0, 9.6, 2.2), (-27.0, 11.0, 2.4)):
+    def beach_ball(x, y):
+        b.sphere(0.34, (x, y, 0.34), "AwningRed", subdiv=2)
+        b.sphere(0.345, (x, y, 0.34), "Trim", scale=(1, 0.38, 1), subdiv=2)
+
+    def surfboards(x0):  # leaning against the seawall
+        for k, mat in enumerate(("UmbrellaYellow", "Teal", "AwningRed", "Trim", "UmbrellaBlue")):
+            sx = x0 + k * 0.95
+            b.sphere(1.0, (sx, SEAWALL_Y - 0.55, 1.2), mat, scale=(0.3, 0.055, 1.22), rot=(-0.3, 0, (k - 2) * 0.06), subdiv=3)
+            b.box((0.05, 0.02, 2.0), (sx, SEAWALL_Y - 0.62, 1.2), "Trim" if mat != "Trim" else "Teal", rot=(-0.3, 0, (k - 2) * 0.06))
+
+    def lifeguard(gx, gy):
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                b.loft([((gx + sx * 0.95, gy + sy * 0.95, 0), 0.07, 0.07), ((gx + sx * 0.55, gy + sy * 0.55, 2.3), 0.06, 0.06)],
+                       "Trim", segments=4, samples=1, cap=(0, 0))
+        for zz, r in ((0.8, 0.84), (1.55, 0.7)):
+            for sx, sy, w, d in ((0, -1, 1, 0), (0, 1, 1, 0), (-1, 0, 0, 1), (1, 0, 0, 1)):
+                b.box((2 * r * w + 0.1, 2 * r * d + 0.1, 0.1), (gx + sx * r, gy + sy * r, zz), "Trim")
+        b.box((1.5, 1.5, 0.12), (gx, gy, 2.33), "Trim")
+        b.box((1.3, 0.12, 1.1), (gx, gy + 0.62, 2.9), "Trim")
+        for sx in (-1, 1):
+            b.box((0.12, 1.3, 0.12), (gx + sx * 0.66, gy, 2.85), "Trim")
+        b.loft([((gx - 0.1, gy - 0.72, 2.42), 0.13, 0.13), ((gx + 0.5, gy - 0.72, 2.42), 0.11, 0.11)], "AwningRed", segments=8, samples=1)
+        b.loft([((gx + 0.7, gy + 0.7, 2.3), 0.035, 0.035), ((gx + 0.7, gy + 0.7, 4.6), 0.03, 0.03)], "Trim", segments=5, samples=1)
+        plate(b, [(gx + 0.7, gy + 0.7, 4.55), (gx + 0.7, gy + 0.7, 3.85), (gx + 1.7, gy + 0.7, 4.2)], 0.04, "Leaf2")
+
+    def traps(x0, y0):  # a stack of lobster traps with a row of buoys beside it
+        for row, n in ((0, 3), (1, 2), (2, 1)):
+            for k in range(n):
+                tx = x0 + (k - (n - 1) / 2) * 1.08
+                tz = 0.26 + row * 0.5
+                b.box((1.0, 0.62, 0.46), (tx, y0, tz), "Trap")
+                b.box((1.04, 0.66, 0.06), (tx, y0, tz + 0.22), "TrapDark")
+                b.box((1.04, 0.66, 0.06), (tx, y0, tz - 0.22), "TrapDark")
+                for sx in (-0.5, 0, 0.5):
+                    b.box((0.05, 0.66, 0.46), (tx + sx, y0, tz), "TrapDark")
+        for k, (m1, m2) in enumerate((("BuoyRed", "Trim"), ("BuoyYellow", "BuoyBlue"), ("Trim", "BuoyRed"), ("BuoyBlue", "BuoyYellow"))):
+            bx2, by2 = x0 - 1.8 + k * 0.52, y0 - 0.9 + (k % 2) * 0.35
+            b.loft([((bx2, by2, 0.12), 0.16, 0.16), ((bx2 + 0.05, by2, 0.5), 0.19, 0.19), ((bx2 + 0.1, by2, 0.85), 0.07, 0.07)], m1, segments=10, samples=3)
+            b.cyl(0.195, 0.195, 0.14, (bx2 + 0.05, by2, 0.48), m2, segments=10)
+            b.loft([((bx2 + 0.1, by2, 0.8), 0.03, 0.03), ((bx2 + 0.16, by2, 1.25), 0.03, 0.03)], "Piling", segments=5, samples=1)
+
+    def dory(x, y, heading, mat):  # pulled up on the sand
+        dc, drot = boat_hull(b, x, y, 4.0, 1.5, mat, heading=heading, stripe="Trim", height=0.95)
+        b.sphere(1.0, (x, y, 0.86), "WoodDark", scale=(1.55, 0.52, 0.06), rot=(0, 0, heading), subdiv=2)
+        for lxo in (-0.8, 0.5):
+            b.box((0.3, 1.1, 0.06), tuple(dc + drot @ Vector((lxo, 0, 0.9))), "WoodLight", rot=(0, 0, heading))
+
+    def sandcastle(scx, scy):
+        b.cyl(1.0, 0.85, 0.5, (scx, scy, 0.25), "Sand", segments=14)
+        for sx, sy in ((-0.6, -0.6), (0.6, -0.6), (-0.6, 0.6), (0.6, 0.6), (0, 0)):
+            h = 1.25 if (sx, sy) == (0, 0) else 0.85
+            b.cyl(0.26, 0.22, h, (scx + sx, scy + sy, 0.5 + h / 2), "Sand", segments=10)
+            b.cyl(0.28, 0.0, 0.4, (scx + sx, scy + sy, 0.5 + h + 0.2), "Sand", segments=10)
+        b.loft([((scx, scy, 2.1), 0.02, 0.02), ((scx, scy, 2.7), 0.02, 0.02)], "Trim", segments=4, samples=1)
+        plate(b, [(scx, scy, 2.7), (scx, scy, 2.42), (scx + 0.42, scy, 2.56)], 0.03, "AwningRed")
+
+    def dune(dx, dy, r):  # low dune with beach grass
         b.sphere(r, (dx, dy, -r * 0.12), "Sand", scale=(1.3, 1.0, 0.32), subdiv=2, bump=0.12, bump_scale=0.8, seed=dx)
         for _ in range(int(r * 5)):
             gx2 = dx + (rng.random() - 0.5) * r * 1.9
@@ -997,8 +1584,60 @@ def build_coast():
                 lean = Vector(((rng.random() - 0.5) * 0.5, (rng.random() - 0.5) * 0.5, 0.75 + rng.random() * 0.5))
                 b.loft([((gx2, gy2, r * 0.12), 0.035, 0.035), (tuple(Vector((gx2, gy2, r * 0.12)) + lean), 0.006, 0.006)],
                        "DuneGrass" if rng.random() < 0.7 else "Leaf2", segments=4, samples=1, cap=(0, 0))
+
+    # something new to run past every few strides, the whole length of the course
+    combos = ((("UmbrellaYellow", "Trim"), "Teal"), (("UmbrellaRed", "Trim"), "UmbrellaBlue"), (("UmbrellaBlue", "UmbrellaYellow"), "Flower1"),
+              (("UmbrellaTeal", "Trim"), "Flower2"), (("UmbrellaRed", "UmbrellaYellow"), "Teal"))
+    plan = ("umbrella", "dory", "umbrella", "lifeguard", "dune", "umbrella", "traps", "umbrella", "sandcastle", "dune",
+            "umbrella", "surf", "umbrella", "ball")
+    pier_x = 46.0
+    x, k, shade = -20.0, 0, 0
+    while x < PLAZA_X - 5:
+        kind = plan[k % len(plan)]
+        on_wall = x > SEA_EDGE_X + 3
+        if kind == "surf" and not on_wall:
+            kind = "umbrella"
+        blocked = (abs(x - SEA_EDGE_X) < 6 or abs(x - pier_x) < 4 or abs(x - OCEAN_MIST[0]) < 8.5
+                   or (kind != "dune" and any(abs(x - sx) < 6.5 for sx in SIGN_XS)))
+        if blocked:
+            pass
+        elif kind == "umbrella":
+            colors, towel = combos[shade % len(combos)]
+            shade += 1
+            umbrella(b, x, 9.6 + rng.random(), colors, rng, towel=towel)
+        elif kind == "dory":
+            dory(x, 10.4, 2.6 + rng.random() * 0.5, rng.choice(("Teal", "HullRed", "HullBlue")))
+        elif kind == "lifeguard":
+            lifeguard(x, 11.4 if on_wall else 10.8)
+        elif kind == "dune":
+            dune(x, 8.7 + rng.random() * 0.6, 1.1 + rng.random() * 1.1)
+        elif kind == "traps":
+            traps(x, 12.6 if on_wall else 10.8)
+        elif kind == "sandcastle":
+            sandcastle(x, 9.5)
+        elif kind == "surf":
+            surfboards(x - 1.9)
+        else:
+            beach_ball(x, 9.4)
+        x += 7.5 + rng.random() * 4.0
+        k += 1
+    dune(-27.0, 11.0, 2.4)
+    dune(PLAZA_X + 38.0, 9.6, 2.2)
+
+    # a fishing pier out over the water
+    b.box((2.6, 3.4, 0.18), (pier_x, 10.5, 0.85), "WoodLight", rot=(0.42, 0, 0))
+    b.box((2.6, 22.0, 0.18), (pier_x, 23.0, 1.55), "WoodLight")
+    for side in (-1.25, 1.25):
+        b.box((0.08, 22.0, 0.08), (pier_x + side, 23.0, 2.5), "Trim")
+    for py_ in range(13, 35, 3):
+        for side in (-1.1, 1.1):
+            b.cyl(0.17, 0.17, 2.7, (pier_x + side, py_, 0.55), "Piling", segments=8)
+        for side in (-1.25, 1.25):
+            b.box((0.08, 0.08, 0.95), (pier_x + side, py_, 2.05), "Trim")
+    b.box((2.6, 0.08, 0.08), (pier_x, 34.0, 2.5), "Trim")
+
     # darker, wave-washed sand along the water's edge
-    xs = [SEA_EDGE_X - i * 4.0 for i in range(60)][::-1]
+    xs = [SEA_EDGE_X - i * 4.0 for i in range(82)][::-1]
 
     def shore(xv):
         return 13.3 + 0.7 * math.sin(xv * 0.11) + 0.35 * math.sin(xv * 0.29 + 1.0)
@@ -1024,7 +1663,7 @@ def build_coast():
 
     f = Builder("Foam")
     fi = f._slot("Foam")
-    fine = [SEA_EDGE_X - i * 1.0 for i in range(236)][::-1]
+    fine = [SEA_EDGE_X - i * 1.0 for i in range(330)][::-1]
     for a, c in zip(fine, fine[1:]):
         wa = 0.38 + 0.2 * math.sin(a * 1.3)
         wc = 0.38 + 0.2 * math.sin(c * 1.3)
@@ -1033,8 +1672,8 @@ def build_coast():
     f.finish()
 
     w = Builder("Whitecaps")
-    for _ in range(46):
-        wx = SEA_EDGE_X - 4 - rng.random() * 170
+    for _ in range(72):
+        wx = SEA_EDGE_X - 4 - rng.random() * 260
         wy = 17 + rng.random() ** 1.6 * 150
         ln = 1.5 + rng.random() * 3.5 + wy * 0.02
         w.loft([((wx - ln, wy, 0.04), 0.05, 0.03), ((wx, wy + 0.25, 0.05), 0.2 + wy * 0.002, 0.04), ((wx + ln, wy, 0.04), 0.05, 0.03)],
@@ -1047,6 +1686,10 @@ def build_coast():
     sailboat(s, -27.0, 82.0, "HullBlue", 0.35, 1.25)
     sailboat(s, -64.0, 62.0, "HullRed", 0.2, 1.1)
     sailboat(s, -92.0, 120.0, "Trim", 2.6, 1.5)
+    sailboat(s, 20.0, 60.0, "HullBlue", 2.7, 1.1)
+    sailboat(s, 8.0, 132.0, "Trim", 0.5, 1.6)
+    sailboat(s, 60.0, 98.0, "Trim", 0.3, 1.4)
+    sailboat(s, 74.0, 46.0, "HullRed", 2.95, 0.95)
     # lobster boat with its string of buoys
     lc, lrot = boat_hull(s, -18.0, 27.0, 6.2, 2.2, "Trim", heading=0.4, stripe="Leaf3", height=1.15)
     s.box((2.0, 1.6, 1.5), tuple(lc + lrot @ Vector((0.9, 0, 1.6))), "Trim", rot=(0, 0, 0.4))
@@ -1095,7 +1738,8 @@ def build_coast():
     # --- clouds (separate so they can drift) -------------------------------------------------------------
     c = Builder("Clouds")
     for cx2, cy2, cz, sc in ((-150, 260, 66, 1.4), (-60, 300, 82, 1.7), (40, 280, 60, 1.3), (130, 320, 78, 1.8), (230, 290, 66, 1.4),
-                             (-250, 300, 74, 1.5), (330, 330, 84, 1.6), (0, 220, 96, 1.2)):
+                             (-250, 300, 74, 1.5), (330, 330, 84, 1.6), (0, 220, 96, 1.2),
+                             (430, 300, 70, 1.5), (520, 325, 80, 1.6), (610, 290, 66, 1.4)):
         for ox, oz, r in ((0, 0, 9), (9, -1, 7), (-9, -1.5, 6.5), (4, 3.5, 6), (-4, 3, 5.5), (16, -2, 4.5)):
             c.sphere(r * sc, (cx2 + ox * sc, cy2 + rng.random() * 3, cz + oz * sc), "Cloud", scale=(1.25, 0.8, 0.62), subdiv=2)
     c.finish()
@@ -1170,14 +1814,39 @@ def main():
 
     reset_scene()
     build_coast()
+    build_kinds()
     parked = {"Ferry": (-70, 150, 0), "Gulls": (-22, 38, 17)}  # the app positions these; park them for previews
     if out_dir:
         export(os.path.join(out_dir, "Narragansett.usdz"))
     if preview_dir:
         for name, loc in parked.items():
             bpy.data.objects[name].location = loc
-        render_preview(os.path.join(preview_dir, "coast_wide.png"), (12, -30, 9.0), (12, 14, 3.5), lens=22, ground_mat="Sand")
-        render_preview(os.path.join(preview_dir, "coast_market.png"), (33, -5, 3.2), (37, 14, 3.6), lens=26, ground_mat="Sand")
-        render_preview(os.path.join(preview_dir, "coast_start.png"), (2, -8, 3.5), (-22, 40, 5.0), lens=30, ground_mat="Sand")
+        for name, _, _ in KINDS:
+            stand(name, None)
+        for spot, (_, kind) in SLOTS.items():
+            stand(kind, spot)
+        m = MARKET_SHIFT
+        shot = lambda name, cam, look, lens=24: render_preview(os.path.join(preview_dir, name + ".png"), cam, look, lens=lens, ground_mat="Sand")
+        shot("coast_start", (12, -9, 3.2), (-22, 40, 5.0), 28)
+        shot("coast_ocean", (58, -12, 4.0), (40, 16, 2.0))
+        shot("coast_wall", (140, -14, 4.2), (122, 16, 2.4))
+        shot("coast_towers", (172, -18, 5.0), (158, 22, 6.0))
+        shot("towers_front", (158, -9, 5.5), (158, 26, 8.0), 30)
+        shot("towers_close", (150, 4, 4.0), (160, 26, 8.5), 28)
+        shot("coast_market", (33 + m, -8, 3.2), (37 + m, 14, 3.6))
+        for name, (sx, _) in list(SPOTS.items()) + [("OceanMist", OCEAN_MIST)]:
+            shot("spot_" + name, (sx + 5, -6, 4.5), (sx, 22, 4.5), 30)
+        # the same spots holding other things, to check that any building can stand anywhere
+        for kind in ("ClamShack", "Tavern", "Bowling", "Dive", "BeachBar", "Towers", "Lighthouse", "Market"):
+            stand(kind, None)
+        for spot, kind in (("Iggys", "Brewery"), ("CharlieOs", "Pizzeria"), ("OldMountainLanes", "IceCream"), ("BobbyGs", "Cottage"),
+                           ("OceanMist", "Tavern"), ("Lighthouse", "ClamShack"), ("Towers", "Lighthouse"), ("Market", "Bowling")):
+            stand(kind, spot)
+        stand("Deck", "OceanMist")
+        for spot in ("Iggys", "CharlieOs", "OldMountainLanes", "BobbyGs", "OceanMist", "Towers"):
+            sx = SLOTS[spot][0][0]
+            shot("alt_" + spot, (sx + 5, -6, 4.5), (sx, 22, 4.5), 30)
+        shot("alt_start", (12, -9, 3.2), (-22, 40, 5.0), 28)
+        shot("alt_market", (33 + m, -8, 3.2), (37 + m, 14, 3.6))
 
 main()

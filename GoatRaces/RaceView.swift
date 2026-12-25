@@ -2,24 +2,44 @@ import SwiftUI
 
 /// The 3D race: a SceneKit beach course with a broadcast-style overlay.
 ///
-/// This view replays the pre-simulated `RaceResult` roll by roll, exactly as the flat view did;
-/// the scene controller just renders each roll's positions.
+/// The result is already decided by `RaceEngine`. The scene plays it as continuous running
+/// (see `RaceTimeline`); this view follows along and shows who is leading and by how much.
 struct RaceView: View {
     let result: RaceResult
+    /// This race's lineup: index = lane = number - 1.
+    let goats: [Goat]
     let onFinished: () -> Void
 
     @State private var controller: RaceSceneController?
     @State private var sceneReady = false
-    @State private var positions: [Int]
-    @State private var currentFace = 0
-    @State private var rollIndex = -1
+    @State private var isRunning = false
+    /// Goat indices, first place first.
+    @State private var order: [Int]
+    /// Lengths behind the leader, per goat index.
+    @State private var gaps: [Double]
+    @State private var clock = 0
+    @State private var progress = 0.0
     @State private var countdown: Int?
     @State private var winnerIndex: Int?
+    @State private var quip: Quip?
 
-    init(result: RaceResult, onFinished: @escaping () -> Void) {
+    /// One line of commentary about one goat.
+    private struct Quip: Equatable {
+        let id: Int
+        let goat: Int
+        let text: String
+    }
+
+    /// Roughly one goat, nose to tail, in scene units.
+    private static let length = 2.0
+
+    init(result: RaceResult, goats: [Goat], onFinished: @escaping () -> Void) {
         self.result = result
+        self.goats = goats
         self.onFinished = onFinished
-        _positions = State(initialValue: Array(repeating: 0, count: result.config.goatCount))
+        let count = result.config.goatCount
+        _order = State(initialValue: Array(0..<count))
+        _gaps = State(initialValue: Array(repeating: 0, count: count))
     }
 
     var body: some View {
@@ -36,10 +56,12 @@ struct RaceView: View {
                     VStack(spacing: 0) {
                         header
                         Spacer(minLength: 0)
+                        commentary
                         standings
                     }
                     .padding(.horizontal, 60)
-                    .padding(.vertical, 44)
+                    .padding(.top, 30)
+                    .padding(.bottom, 34)
                     centerCallout
                 }
                 .transition(.opacity)
@@ -59,9 +81,7 @@ struct RaceView: View {
             LinearGradient(colors: [Theme.canvasTop, Theme.canvasBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
             VStack(spacing: 34) {
-                Image("BoonStreetLogo")
-                    .resizable()
-                    .frame(width: 260, height: 260)
+                BrandLogo(size: 260)
                 Text("Goats to the start line…")
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
@@ -75,88 +95,104 @@ struct RaceView: View {
                 .frame(height: 210)
             Spacer(minLength: 0)
             LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 220)
+                .frame(height: 300)
         }
         .ignoresSafeArea()
     }
 
     private var header: some View {
-        ZStack(alignment: .top) {
-            HStack(alignment: .top, spacing: 22) {
-                Image("BoonStreetLogo")
-                    .resizable()
-                    .frame(width: 112, height: 112)
-                    .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Theme.eventName.uppercased())
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .tracking(5)
-                        .foregroundStyle(Theme.accentSoft)
-                    Text("\(result.config.furlongs)-Furlong Dash")
-                        .font(.system(size: 46, weight: .black, design: .rounded))
-                        .foregroundStyle(Theme.textPrimary)
-                    Text("First to \(result.config.furlongs) wins a \(Theme.prizeHeadline)")
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Theme.textPrimary.opacity(0.9))
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-                .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 22))
-                Spacer()
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text("ROLL")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .tracking(5)
-                        .foregroundStyle(Theme.accentSoft)
-                    Text("\(max(rollIndex + 1, 0))")
-                        .font(.system(size: 60, weight: .black, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.textPrimary)
-                        .contentTransition(.numericText())
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 6)
-                .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 22))
+        HStack(alignment: .top, spacing: 22) {
+            BrandLogo(size: 92)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Theme.eventName.uppercased())
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .tracking(5)
+                    .foregroundStyle(Theme.accentSoft)
+                Text("\(result.config.furlongs)-Furlong Dash")
+                    .font(.system(size: 37, weight: .black, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("First past the post wins a \(Theme.prizeHeadline)")
+                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary.opacity(0.9))
             }
-            DieCallout(goat: rolledGoat, face: currentFace)
-                .id(rollIndex)
-                .transition(.scale(scale: 0.72).combined(with: .opacity))
+            .fixedSize()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 22))
+            Spacer(minLength: 12)
+            if isRunning, let leader = order.first {
+                LeaderCallout(goat: goats[leader])
+                    .id(leader)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
+            Spacer(minLength: 12)
+            raceClock
         }
         .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
     }
 
-    private var rolledGoat: Goat? {
-        guard currentFace >= 1, currentFace <= Goat.roster.count else { return nil }
-        return Goat.roster[currentFace - 1]
-    }
-
-    /// Goat indices ordered by distance run; ties keep lane order.
-    private var ranking: [Int] {
-        positions.indices.sorted { a, b in
-            positions[a] != positions[b] ? positions[a] > positions[b] : a < b
+    private var raceClock: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text("RACE TIME")
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .tracking(4)
+                .foregroundStyle(Theme.accentSoft)
+            Text(String(format: "%d:%02d", clock / 60, clock % 60))
+                .font(.system(size: 40, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Theme.textPrimary)
+            // How far the race has run, start to finish.
+            HStack(spacing: 8) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25))
+                        Capsule().fill(Theme.accentSoft)
+                            .frame(width: max(8, geo.size.width * progress))
+                    }
+                }
+                .frame(width: 150, height: 8)
+                Image(systemName: "flag.checkered")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Theme.textPrimary)
+            }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 6)
+        .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 22))
     }
 
+    /// The heckling, just above the running order. Keeps its height so nothing jumps when it changes.
+    private var commentary: some View {
+        ZStack {
+            if let quip {
+                QuipBanner(goat: goats[quip.goat], text: quip.text)
+                    .id(quip.id)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .frame(height: 62)
+        .padding(.bottom, 12)
+        .animation(.spring(duration: 0.45), value: quip)
+    }
+
+    /// The running order, read left to right, top row first.
     private var standings: some View {
-        HStack(spacing: 12) {
-            ForEach(Array(ranking.enumerated()), id: \.element) { place, index in
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 10) {
+            ForEach(Array(order.enumerated()), id: \.element) { place, index in
                 StandingChip(
                     place: place + 1,
-                    goat: Goat.roster[index],
-                    position: positions[index],
-                    furlongs: result.config.furlongs,
-                    isLeader: place == 0 && positions[index] > 0,
-                    isRolled: index == currentFace - 1
+                    goat: goats[index],
+                    gap: isRunning ? gaps[index] : nil
                 )
             }
         }
-        .animation(.spring(duration: 0.45), value: ranking)
+        .animation(.spring(duration: 0.5), value: order)
     }
 
     @ViewBuilder
     private var centerCallout: some View {
         if let winnerIndex {
-            let goat = Goat.roster[winnerIndex]
+            let goat = goats[winnerIndex]
             HStack(spacing: 24) {
                 Image(systemName: "flag.checkered")
                 Text("#\(goat.number) \(goat.name) wins!")
@@ -168,7 +204,7 @@ struct RaceView: View {
             .background(goat.color, in: Capsule())
             .overlay(Capsule().stroke(.white, lineWidth: 5))
             .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
-            .offset(y: 250)
+            .offset(y: 205)
             .transition(.scale(scale: 0.6).combined(with: .opacity))
         } else if let countdown {
             Text(countdown > 0 ? "\(countdown)" : "They're off!")
@@ -186,7 +222,7 @@ struct RaceView: View {
     private func runRace() async {
         // Let the loading cover draw before the (synchronous) scene build.
         try? await Task.sleep(nanoseconds: 80_000_000)
-        let scene = RaceSceneController(config: result.config)
+        let scene = RaceSceneController(result: result, goats: goats)
         controller = scene
         // Hold the cover until SceneKit has a frame on screen, so the countdown never runs over black.
         var waited = 0
@@ -207,141 +243,181 @@ struct RaceView: View {
         withAnimation(.spring(duration: 0.35)) { countdown = 0 }
         scene.beginRace()
 
-        let lastIndex = result.firstPlaceRollIndex
-        for i in 0...lastIndex {
-            let event = result.rolls[i]
-            let interval = pacing(for: event)
-
-            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        // Follow the race the scene is running.
+        var finished = false
+        var commentator = RaceCommentator()
+        let heckling = SettingsStore.shared.settings.heckling
+        var random = SystemRandomNumberGenerator()
+        var spokeAt = -3.0   // first line a few seconds in, then one every seven
+        var lines = 0
+        while !finished {
+            try? await Task.sleep(nanoseconds: 200_000_000)
             if Task.isCancelled { return }
-
-            withAnimation(.spring(duration: 0.3)) {
-                if i >= 2 { countdown = nil }
-                rollIndex = i
-                currentFace = event.face
-                positions = event.positionsAfter
+            let now = scene.snapshot()
+            finished = now.finished
+            let newOrder = finished ? finishingOrder(now.distances) : reorder(order, by: now.distances)
+            let front = now.distances[newOrder[0]]
+            withAnimation(.spring(duration: 0.4)) {
+                if now.elapsed > 1.4 { countdown = nil }
+                isRunning = now.elapsed > 1.4
+                order = newOrder
+                // Half-length steps, so the figures are steady enough to read.
+                gaps = now.distances.map { ((front - $0) / Self.length * 2).rounded() / 2 }
+                progress = now.progress
             }
-            scene.setPositions(event.positionsAfter)
+            clock = Int(now.elapsed)
 
-            if let finisher = event.finisherThisRoll {
-                scene.finish(winner: finisher)
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                withAnimation(.spring(duration: 0.5, bounce: 0.35)) {
-                    countdown = nil
-                    winnerIndex = finisher
-                }
-                try? await Task.sleep(nanoseconds: 3_600_000_000)
-                break
+            if finished || now.progress > 0.95 {
+                quip = nil   // leave the finish to the finish
+            } else if heckling, isRunning, now.elapsed - spokeAt >= 7 {
+                let line = commentator.next(order: newOrder, goats: goats, using: &random)
+                lines += 1
+                quip = Quip(id: lines, goat: line.goat, text: line.text)
+                spokeAt = now.elapsed
+            } else if now.elapsed - spokeAt > 5.6 {
+                quip = nil
             }
         }
+
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if Task.isCancelled { return }
+        withAnimation(.spring(duration: 0.5, bounce: 0.35)) {
+            countdown = nil
+            winnerIndex = result.winnerIndex
+        }
+        try? await Task.sleep(nanoseconds: 4_200_000_000)
         if Task.isCancelled { return }
         onFinished()
     }
 
-    /// Speed up the opening rolls, normal in the middle, slow when a goat is within 2 of winning.
-    private func pacing(for event: RollEvent) -> Double {
-        let base = result.config.rollIntervalSeconds
-        let leader = event.positionsAfter.max() ?? 0
-        let toFinish = result.config.furlongs - leader
-        if toFinish <= 2 { return base * 1.4 }
-        if event.rollIndex < 8 { return base * 0.7 }
-        return base
+    /// Keeps the previous order unless a goat is clearly past the one in front, so two goats
+    /// running level do not swap places on every update.
+    private func reorder(_ current: [Int], by distances: [Double]) -> [Int] {
+        var order = current
+        for index in 1..<order.count {
+            var slot = index
+            while slot > 0, distances[order[slot]] > distances[order[slot - 1]] + 0.15 {
+                order.swapAt(slot, slot - 1)
+                slot -= 1
+            }
+        }
+        return order
+    }
+
+    /// At the line the winner is whoever the dice say; the rest by distance run.
+    private func finishingOrder(_ distances: [Double]) -> [Int] {
+        let rest = distances.indices.filter { $0 != result.winnerIndex }.sorted { distances[$0] > distances[$1] }
+        return [result.winnerIndex] + rest
     }
 }
 
-/// The die that just landed, tinted with the goat it sends forward.
-private struct DieCallout: View {
-    let goat: Goat?
-    let face: Int
+/// Who is in front right now.
+private struct LeaderCallout: View {
+    let goat: Goat
 
     var body: some View {
         HStack(spacing: 18) {
             ZStack {
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(goat?.color ?? .white)
-                RoundedRectangle(cornerRadius: 20)
-                    .stroke(.white, lineWidth: 5)
-                Text(face == 0 ? "–" : "\(face)")
-                    .font(.system(size: 68, weight: .black, design: .rounded))
-                    .foregroundStyle(goat == nil ? .black : .white)
+                RoundedRectangle(cornerRadius: 18).fill(goat.color)
+                RoundedRectangle(cornerRadius: 18).stroke(.white, lineWidth: 4)
+                Text("\(goat.number)")
+                    .font(.system(size: 54, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
             }
-            .frame(width: 108, height: 108)
-            if let goat {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("ROLLED")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .tracking(4)
-                        .foregroundStyle(Theme.accentSoft)
-                    Text(goat.name)
-                        .font(.system(size: 40, weight: .black, design: .rounded))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                }
+            .frame(width: 84, height: 84)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("IN THE LEAD")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .tracking(4)
+                    .foregroundStyle(Theme.accentSoft)
+                Text(goat.name)
+                    .font(.system(size: 34, weight: .black, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
             }
         }
-        .padding(.trailing, goat == nil ? 0 : 26)
+        .padding(.trailing, 26)
         .padding(6)
         .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 26))
+    }
+}
+
+/// A line of commentary, tagged with the goat it is about.
+private struct QuipBanner: View {
+    let goat: Goat
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            ZStack {
+                Circle().fill(goat.color)
+                Circle().stroke(.white, lineWidth: 3)
+                Text("\(goat.number)")
+                    .font(.system(size: 30, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 48, height: 48)
+            Text(text)
+                .font(.system(size: 33, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 28)
+        .padding(.vertical, 7)
+        .background(.black.opacity(0.78), in: Capsule())
+        .overlay(Capsule().stroke(goat.color, lineWidth: 3))
+        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
     }
 }
 
 private struct StandingChip: View {
     let place: Int
     let goat: Goat
-    let position: Int
-    let furlongs: Int
-    let isLeader: Bool
-    let isRolled: Bool
+    /// Lengths behind the leader; nil before the off.
+    let gap: Double?
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
+            Text(ordinal)
+                .font(.system(size: 26, weight: .black, design: .rounded))
+                .foregroundStyle(isLeader ? Theme.accentSoft : Theme.textPrimary.opacity(0.8))
+                .frame(width: 58, alignment: .leading)
             ZStack {
                 Circle().fill(goat.color)
-                Circle().stroke(.white.opacity(isRolled ? 1 : 0.35), lineWidth: isRolled ? 4 : 2)
+                Circle().stroke(.white.opacity(isLeader ? 1 : 0.4), lineWidth: isLeader ? 4 : 2)
                 Text("\(goat.number)")
-                    .font(.system(size: 28, weight: .black, design: .rounded))
+                    .font(.system(size: 30, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
             }
-            .frame(width: 48, height: 48)
-            .scaleEffect(isRolled ? 1.12 : 1)
+            .frame(width: 52, height: 52)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(goat.name)
-                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .font(.system(size: 25, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                HStack(spacing: 7) {
-                    Text(ordinal)
-                        .font(.system(size: 16, weight: .black, design: .rounded))
-                        .foregroundStyle(isLeader ? Theme.accentSoft : Theme.textMuted)
-                        .frame(width: 32, alignment: .leading)
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.2))
-                            Capsule().fill(goat.color)
-                                .frame(width: geo.size.width * CGFloat(min(position, furlongs)) / CGFloat(furlongs))
-                        }
-                    }
-                    .frame(height: 8)
-                    Text("\(min(position, furlongs))")
-                        .font(.system(size: 18, weight: .black, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.textPrimary)
-                        .fixedSize()
-                        .frame(minWidth: 22, alignment: .trailing)
-                }
+                    .minimumScaleFactor(0.8)
+                Text(gapText)
+                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(isLeader ? Theme.accentSoft : Theme.textPrimary.opacity(0.75))
+                    .lineLimit(1)
             }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
-        .background(.black.opacity(isLeader ? 0.62 : 0.46), in: RoundedRectangle(cornerRadius: 18))
+        .background(.black.opacity(isLeader ? 0.66 : 0.5), in: RoundedRectangle(cornerRadius: 18))
         .overlay(
             RoundedRectangle(cornerRadius: 18)
                 .stroke(isLeader ? Theme.accentSoft : .white.opacity(0.12), lineWidth: isLeader ? 3 : 1)
         )
     }
+
+    private var isLeader: Bool { place == 1 && gap != nil }
 
     private var ordinal: String {
         switch place {
@@ -350,5 +426,15 @@ private struct StandingChip: View {
         case 3: return "3rd"
         default: return "\(place)th"
         }
+    }
+
+    /// Margin behind the leader in goat lengths, as a racecourse would give it.
+    private var gapText: String {
+        guard let gap else { return "Goat #\(goat.number)" }
+        if place == 1 { return "Leading" }
+        if gap < 0.5 { return "by a nose" }
+        let whole = Int(gap)
+        let half = gap - Double(whole) >= 0.5
+        return (whole > 0 ? "\(whole)" : "") + (half ? "½" : "") + (gap <= 1 ? " length back" : " lengths back")
     }
 }

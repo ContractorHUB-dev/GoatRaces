@@ -1,0 +1,311 @@
+/// The page the Ready screen's QR code opens: sign up if the venue asks for it, pick a goat, watch
+/// the TV, and if it wins the coupon appears here. One file, no outside resources; it talks to
+/// /api/game, /api/signup and /api/pick.
+/// Everything that came from staff (goat names, the prize) is put on the page as text, never as HTML.
+enum PlayerWebPage {
+    static let html = #"""
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goat Races</title>
+<style>
+  :root { color-scheme: dark; --bg:#141416; --card:#1f1f23; --line:#34343a; --text:#f3ecdd; --dim:#a8a296; --accent:#ee6a2c; --gold:#f2b53a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
+  header { padding:16px 18px 10px; text-align:center; }
+  header img { width:64px; height:64px; object-fit:contain; background:#fff; border-radius:10px; display:block; margin:0 auto 8px; }
+  #entry { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; margin-bottom:14px; }
+  #entry label { display:block; font-weight:700; margin-bottom:8px; }
+  #entry input { width:100%; font:900 26px/1.2 ui-monospace, Menlo, monospace; letter-spacing:.2em; text-align:center; text-transform:uppercase; color:var(--text); background:#2a2a30; border:1px solid var(--line); border-radius:10px; padding:10px; }
+  .count { text-align:center; font-weight:800; color:var(--gold); margin:0 0 12px; font-variant-numeric:tabular-nums; }
+  header h1 { margin:0; font-size:30px; font-weight:900; letter-spacing:.06em; text-transform:uppercase; }
+  header small { color:var(--dim); font-size:14px; }
+  main { max-width:560px; margin:0 auto; padding:6px 14px 50px; }
+  .prize { text-align:center; margin:4px 0 14px; }
+  .prize small { display:block; color:var(--gold); font-weight:800; letter-spacing:.16em; text-transform:uppercase; font-size:12px; }
+  .prize b { font-size:24px; color:var(--accent); text-transform:uppercase; letter-spacing:.02em; }
+  h2 { margin:0 0 4px; font-size:21px; font-weight:800; text-align:center; }
+  p.note { margin:4px 0 14px; color:var(--dim); font-size:15px; text-align:center; }
+  p.warn { color:#ff9c8a; text-align:center; margin:0 0 12px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .goat { display:flex; flex-direction:column; align-items:center; gap:4px; min-height:132px; padding:12px 8px; border-radius:16px; background:var(--card); border:2px solid var(--line); color:var(--text); font:inherit; text-align:center; }
+  .goat.mine { border-color:var(--gold); background:#2c2616; }
+  .goat[disabled] { opacity:1; }
+  .num { width:48px; height:48px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:900; font-size:24px; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.5); }
+  .goat b { font-size:16px; line-height:1.2; }
+  .goat i { font-size:13px; color:var(--gold); }
+  .goat small { font-size:12px; color:var(--dim); }
+  .tag { font-size:11px; font-weight:800; letter-spacing:.12em; color:var(--gold); }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; text-align:center; margin-bottom:14px; }
+  .panel .num { margin:6px auto; width:64px; height:64px; font-size:32px; }
+  .coupon { background:#fff7e2; color:#1b1710; border:3px dashed #1b1710; border-radius:16px; padding:18px 14px; text-align:center; margin-bottom:14px; }
+  .coupon small { display:block; font-weight:800; letter-spacing:.16em; text-transform:uppercase; font-size:12px; color:#8a5a12; }
+  .coupon b { display:block; font-size:26px; line-height:1.15; text-transform:uppercase; margin:4px 0; }
+  .coupon code { display:block; font:900 38px/1.1 ui-monospace, Menlo, monospace; letter-spacing:.14em; margin:10px 0 4px; }
+  .coupon p { margin:4px 0 0; font-size:14px; color:#5b5140; }
+  .coupon.used { background:#2a2a30; color:var(--dim); border-color:var(--line); }
+  .coupon.used small, .coupon.used p { color:var(--dim); }
+  .coupon.used code { text-decoration:line-through; font-size:24px; }
+  #signup { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px 14px; margin-bottom:14px; }
+  #signup label.field { display:block; font-weight:700; font-size:15px; margin:12px 0 6px; }
+  #signup input[type=text], #signup input[type=email], #signup input[type=tel] { width:100%; font:inherit; color:var(--text); background:#2a2a30; border:1px solid var(--line); border-radius:10px; padding:11px 12px; }
+  .agree { display:flex; gap:10px; align-items:flex-start; margin:8px 0 2px; font-size:13px; line-height:1.35; color:var(--dim); }
+  .agree input { flex:none; width:24px; height:24px; margin:0; accent-color:var(--accent); }
+  #suGo { width:100%; margin-top:14px; padding:14px; border:0; border-radius:12px; background:var(--accent); color:#fff; font-family:inherit; font-size:18px; font-weight:800; line-height:1.2; }
+  #suGo[disabled] { opacity:.6; }
+  button.link { display:block; width:100%; margin-top:10px; padding:8px; border:0; background:none; color:var(--dim); font:inherit; font-size:15px; text-decoration:underline; }
+  .fine { text-align:center; color:var(--dim); font-size:13px; margin:12px 0 0; }
+  .fine a, .fine button { color:var(--dim); font:inherit; background:none; border:0; padding:0; text-decoration:underline; }
+  #net { background:#3a2020; color:#ffb3a6; text-align:center; padding:8px; font-size:14px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div id="net" hidden>Can't reach the race. Are you still on the bar's Wi-Fi?</div>
+<header><img id="logo" alt="" hidden><h1 id="event">Goat Races</h1><small id="venue"></small></header>
+<main>
+  <div id="coupons"></div>
+  <div id="entry" hidden><label for="entryCode">Tonight's code, from your server</label><input id="entryCode" type="text" autocomplete="off" autocapitalize="characters" maxlength="8"></div>
+  <form id="signup" hidden novalidate>
+    <h2 id="suTitle">Sign up to play</h2>
+    <p class="note" id="suNote"></p>
+    <label class="field" for="suName">First name</label>
+    <input id="suName" type="text" autocomplete="given-name" maxlength="60">
+    <label class="field" for="suEmail">Email</label>
+    <input id="suEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="120">
+    <label class="agree"><input id="suEmailOK" type="checkbox"><span id="suEmailText"></span></label>
+    <label class="field" for="suPhone">Mobile number</label>
+    <input id="suPhone" type="tel" autocomplete="tel" maxlength="24">
+    <label class="agree"><input id="suTextOK" type="checkbox"><span id="suTextText"></span></label>
+    <p class="warn" id="suError" hidden></p>
+    <button id="suGo" type="submit">Sign up and pick a goat</button>
+    <button id="suSkip" type="button" class="link" hidden>Not now, just let me pick</button>
+    <p class="fine" id="suPrivacyLine" hidden><a id="suPrivacy" target="_blank" rel="noopener noreferrer">Privacy policy</a></p>
+  </form>
+  <div id="stage"><p class="note">Rounding up the goats…</p></div>
+  <p class="fine" id="mine" hidden><span id="mineText"></span> <button id="forget" type="button">Remove my details</button></p>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) { node[key] = props[key]; });
+    (children || []).forEach(function (child) { if (child) { node.append(child); } });
+    return node;
+  }
+
+  // This phone's id: a random number its browser keeps. No name, no account.
+  var player = '';
+  try { player = localStorage.getItem('goatPlayer') || ''; } catch (e) {}
+  if (!/^[a-f0-9]{32}$/.test(player)) {
+    var bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    player = Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    try { localStorage.setItem('goatPlayer', player); } catch (e) {}
+  }
+
+  var state = null, shown = '', busy = false, problem = '', startsAt = 0, skipped = false;
+  try { skipped = localStorage.getItem('goatSkip') === '1'; } catch (e) {}
+  try { $('entryCode').value = localStorage.getItem('goatEntry') || ''; } catch (e) {}
+  $('entryCode').oninput = function () { try { localStorage.setItem('goatEntry', $('entryCode').value); } catch (e) {} };
+  $('logo').onload = function () { $('logo').hidden = false; };
+
+  function call(method, path, body) {
+    return fetch(path, {
+      method: method,
+      headers: { 'X-Player': player, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (response) {
+      return response.json().then(function (data) { return { ok: response.ok, data: data }; });
+    });
+  }
+  function refresh() {
+    if (busy) { return; }
+    call('GET', '/api/game').then(function (result) {
+      $('net').hidden = true;
+      if (result.ok) { take(result.data); }
+    }).catch(function () { $('net').hidden = false; });
+  }
+  function take(data) {
+    // The countdown ticks on its own; it is no reason to redraw the page.
+    startsAt = data.startsIn == null ? 0 : Date.now() + data.startsIn * 1000;
+    var steady = Object.assign({}, data, { startsIn: data.startsIn == null ? null : true });
+    var text = JSON.stringify(steady) + problem;
+    state = data;
+    if (text === shown) { return; }   // nothing new: leave the page alone
+    shown = text;
+    render();
+  }
+  function pick(number) {
+    if (busy) { return; }
+    busy = true; problem = '';
+    if (state.entry === 'code' && !$('entryCode').value.trim()) {
+      busy = false; problem = 'Type tonight\'s code first. Your server has it.'; shown = ''; take(state); $('entryCode').focus(); return;
+    }
+    call('POST', '/api/pick', { round: state.round, number: number, code: $('entryCode').value }).then(function (result) {
+      busy = false;
+      if (result.ok) { take(result.data); } else { problem = result.data.error || 'That didn\'t take. Try again.'; refresh(); }
+    }).catch(function () { busy = false; $('net').hidden = false; });
+  }
+
+  // Signing up: only while the venue asks for it and this phone hasn't yet. The form sits outside
+  // the part of the page that is redrawn, so nothing typed is lost when the race state changes.
+  function needsSignup() {
+    return !!state && state.signup !== 'off' && !state.signedUp && !(state.signup === 'optional' && skipped);
+  }
+  $('signup').onsubmit = function (event) {
+    event.preventDefault();
+    if (busy) { return; }
+    busy = true; $('suGo').disabled = true; $('suError').hidden = true;
+    call('POST', '/api/signup', {
+      name: $('suName').value, email: $('suEmail').value, phone: $('suPhone').value,
+      emailOK: $('suEmailOK').checked, textOK: $('suTextOK').checked
+    }).then(function (result) {
+      busy = false; $('suGo').disabled = false;
+      if (result.ok) {
+        ['suName', 'suEmail', 'suPhone'].forEach(function (id) { $(id).value = ''; });
+        $('suEmailOK').checked = false; $('suTextOK').checked = false;
+        problem = ''; take(result.data); window.scrollTo(0, 0);
+      } else {
+        $('suError').textContent = result.data.error || 'That didn\'t take. Try again.'; $('suError').hidden = false;
+      }
+    }).catch(function () { busy = false; $('suGo').disabled = false; $('net').hidden = false; });
+  };
+  $('suSkip').onclick = function () {
+    skipped = true;
+    try { localStorage.setItem('goatSkip', '1'); } catch (e) {}
+    shown = ''; take(state);
+  };
+  $('forget').onclick = function () {
+    var button = $('forget');
+    if (!button.dataset.armed) { button.dataset.armed = '1'; button.textContent = 'Tap again to remove them'; return; }
+    delete button.dataset.armed; button.textContent = 'Remove my details';
+    call('POST', '/api/signup/forget').then(function (result) { if (result.ok) { take(result.data); } });
+  };
+
+  function badge(goat, big) {
+    return el('div', { className: 'num', style: 'background:' + goat.color, textContent: String(goat.number) });
+  }
+  function goatByNumber(number) {
+    return (state.goats || []).filter(function (goat) { return goat.number === number; })[0];
+  }
+  function label(goat) { return goat.name ? '#' + goat.number + ' ' + goat.name : 'Goat #' + goat.number; }
+
+  function render() {
+    $('event').textContent = state.event;
+    $('venue').textContent = state.tagline ? state.venue + ' · ' + state.tagline : state.venue;
+    document.title = state.event + ' · ' + state.venue;
+    if (/^#[0-9A-Fa-f]{6}$/.test(state.accent)) { document.documentElement.style.setProperty('--accent', state.accent); }
+    if (/^#[0-9A-Fa-f]{6}$/.test(state.accentSoft)) { document.documentElement.style.setProperty('--gold', state.accentSoft); }
+    var logo = '/logo.png?v=' + state.logoStamp + encodeURIComponent(state.venue);
+    if ($('logo').getAttribute('src') !== logo) { $('logo').src = logo; }
+    var signing = needsSignup();
+    $('entry').hidden = !(state.entry === 'code' && state.phase === 'open') || signing;
+    $('signup').hidden = !signing;
+    if (signing) {
+      var must = state.signup === 'required';
+      $('suTitle').textContent = must ? 'Sign up to play' : 'Want to hear from us?';
+      $('suNote').textContent = must
+        ? state.venue + ' asks for a way to reach you before you pick. Give an email, a mobile number, or both, and tick the box under each one you give.'
+        : 'Leave an email, a mobile number, or both, and tick the box under each one you give. Or skip it and pick your goat.';
+      $('suEmailText').textContent = state.emailConsent || '';
+      $('suTextText').textContent = state.textConsent || '';
+      $('suGo').textContent = must ? 'Sign up and pick a goat' : 'Sign up';
+      $('suSkip').hidden = must;
+      var policy = /^https?:\/\//i.test(state.privacyLink || '') ? state.privacyLink : '';
+      $('suPrivacyLine').hidden = !policy;
+      if (policy && $('suPrivacy').getAttribute('href') !== policy) { $('suPrivacy').href = policy; }
+    }
+    $('mine').hidden = !(state.signup !== 'off' && state.signedUp);
+    $('mineText').textContent = state.signedUpAs ? 'Signed up as ' + state.signedUpAs + '.' : 'You\'re signed up.';
+
+    var coupons = $('coupons'); coupons.replaceChildren();
+    (state.coupons || []).forEach(function (coupon) {
+      var when = new Date(coupon.issuedAt * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      var spent = coupon.redeemed || coupon.expired;
+      var until = coupon.expiresAt ? new Date(coupon.expiresAt * 1000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      coupons.append(el('div', { className: spent ? 'coupon used' : 'coupon' }, [
+        el('small', { textContent: coupon.redeemed ? 'Redeemed' : coupon.expired ? 'Ran out' : 'You won' }),
+        el('b', { textContent: coupon.prize }),
+        el('code', { textContent: coupon.code }),
+        el('p', { textContent: '#' + coupon.goatNumber + ' ' + coupon.goatName + ' · ' + when }),
+        spent ? null : el('p', { textContent: 'Show this screen to your bartender. A screenshot won\'t work.' + (until ? ' Good until ' + until + '.' : '') })
+      ]));
+    });
+
+    var stage = $('stage'); stage.replaceChildren();
+    stage.append(el('div', { className: 'prize' }, [el('small', { textContent: 'The prize' }), el('b', { textContent: state.prize })]));
+    var mine = state.pick ? goatByNumber(state.pick) : null;
+    var drawNote = state.prizesPerRace === 1 ? 'If it wins, one phone on it is drawn for the prize.'
+      : state.prizesPerRace > 1 ? 'If it wins, ' + state.prizesPerRace + ' phones on it are drawn for the prize.'
+      : 'If it wins, the coupon shows up right here.';
+
+    if (state.entry === 'tickets') {
+      stage.append(el('div', { className: 'panel' }, [
+        el('h2', { textContent: 'Paper tickets here' }),
+        el('p', { className: 'note', textContent: 'Ask your server for a goat ticket, then watch the TV.' })
+      ]));
+    } else if (signing) {
+      if (state.phase !== 'open') {
+        stage.append(el('p', { className: 'note', textContent: state.phase === 'racing'
+          ? 'A race is on. Sign up now and pick in the next one.' : 'Sign up now and pick a goat for the next race.' }));
+      }
+    } else if (state.phase === 'open') {
+      if (startsAt) { stage.append(el('p', { className: 'count', id: 'count' })); tick(); }
+      stage.append(el('h2', { textContent: mine ? 'You\'re on ' + label(mine) : (state.numbersHidden ? 'Pick a number' : 'Pick your goat') }));
+      stage.append(el('p', { className: 'note', textContent: state.numbersHidden
+        ? 'Goats are dealt to the numbers when the race starts. ' + drawNote
+        : (mine ? 'Change your mind any time before the race starts.' : drawNote) }));
+      if (problem) { stage.append(el('p', { className: 'warn', textContent: problem })); }
+      stage.append(el('div', { className: 'grid' }, (state.goats || []).map(function (goat) {
+        var isMine = state.pick === goat.number;
+        return el('button', { className: isMine ? 'goat mine' : 'goat', onclick: function () { pick(goat.number); } }, [
+          badge(goat),
+          goat.name ? el('b', { textContent: goat.name }) : el('b', { textContent: 'Number ' + goat.number }),
+          goat.tagline ? el('i', { textContent: goat.tagline }) : null,
+          isMine ? el('span', { className: 'tag', textContent: 'YOUR GOAT' }) : el('small', { textContent: goat.backers === 1 ? '1 pick' : goat.backers + ' picks' })
+        ]);
+      })));
+    } else if (state.phase === 'racing') {
+      stage.append(el('div', { className: 'panel' }, [
+        el('h2', { textContent: 'They\'re off!' }),
+        el('p', { className: 'note', textContent: 'Watch the TV.' }),
+        mine ? badge(mine) : null,
+        el('p', { className: 'note', textContent: mine ? 'You\'re on ' + label(mine) + '.' : 'You didn\'t pick in time. Catch the next one.' })
+      ]));
+    } else {
+      var winner = goatByNumber(state.winner) || { number: state.winner, name: '', color: '#666' };
+      var won = state.pick === state.winner;
+      var prize = won && state.drawn !== false;
+      stage.append(el('div', { className: 'panel' }, [
+        el('h2', { textContent: won ? 'Your goat won!' : label(winner) + ' won.' }),
+        badge(winner),
+        el('p', { className: 'note', textContent: prize ? 'Your coupon is at the top of this page.'
+          : won ? state.backers + ' phones had ' + label(winner) + ' and the prize was drawn. Not you this time.'
+          : (mine ? 'You had ' + label(mine) + '. Better luck next race.' : 'Pick a goat for the next race when it opens.') })
+      ]));
+    }
+  }
+
+  function tick() {
+    var node = $('count');
+    if (!node || !startsAt) { return; }
+    var left = Math.max(0, Math.ceil((startsAt - Date.now()) / 1000));
+    node.textContent = 'Race starts in ' + Math.floor(left / 60) + ':' + ('0' + (left % 60)).slice(-2);
+  }
+  setInterval(tick, 500);
+
+  refresh();
+  setInterval(function () { if (document.visibilityState === 'visible') { refresh(); } }, 2000);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { refresh(); } });
+})();
+</script>
+</body>
+</html>
+"""#
+}
