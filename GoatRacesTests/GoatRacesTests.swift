@@ -1941,7 +1941,6 @@ struct RaceCallTests {
 
     @Test func theCallBuildsFromTheOffToTheLine() {
         var random = SystemRandomNumberGenerator()
-        var early: [Double] = [], late: [Double] = []
         for race in races(30) {
             let lineup = goats(&random)
             let call = RaceCallScript.plan(timeline: race.timeline, goats: lineup, winner: race.result.winnerIndex, heckling: true, seed: race.result.seed)
@@ -1958,16 +1957,13 @@ struct RaceCallTests {
             // Down the stretch nobody tells a joke, and nobody talks about the back of the field.
             #expect(!drive.contains { $0.kind == .roast })
             #expect(!drive.contains { $0.text.contains("midfield") || $0.text.contains("trails the field") || $0.text.contains("dead last") })
-            early += call.filter { $0.drama == .settled && $0.kind == .filler }.map(\.seconds)
-            late += drive.filter { $0.kind == .filler }.map(\.seconds)
+            // The long run through the whole field belongs to the early part of the race.
+            #expect(!drive.contains { $0.text.contains(" third, then ") || $0.text.contains(" next!") })
             // The finish says the winner, the number, and something about how it was won.
             let finish = call.last?.text ?? ""
             #expect(finish.contains(lineup[race.result.winnerIndex].name))
             #expect(finish.count <= 110, "\(finish) is a lot to shout on the line")
         }
-        // The lines get shorter and come quicker.
-        let average = { (values: [Double]) in values.reduce(0, +) / Double(max(values.count, 1)) }
-        #expect(!late.isEmpty && average(late) < average(early) * 0.9, "stretch lines \(average(late)) s against \(average(early)) s early on")
     }
 
     @Test func theVoiceIsPushedHarderAsTheRaceGoesOn() throws {
@@ -1995,6 +1991,60 @@ struct RaceCallTests {
             }
         }
         #expect(!RaceCallSettings.Energy.lively.shouts(.driving) && RaceCallSettings.Energy.hyped.shouts(.driving))
+    }
+
+    @Test func aVoiceThePlanCannotUseIsStoodInForByAStockVoice() {
+        let json = #"""
+        {"voices":[
+          {"voice_id":"DduhIyyKkOosbP8VefhP","name":"David - Sports Arena Announcer","category":"professional","description":"Booming stadium announcer"},
+          {"voice_id":"lib2","name":"Hype Sports Commentator","category":"professional","description":"sports announcer, excited"},
+          {"voice_id":"stock1","name":"Sarah","category":"premade","labels":{"descriptive":"calm","use_case":"narration"}},
+          {"voice_id":"stock2","name":"Brian","category":"premade","labels":{"descriptive":"confident","accent":"american","gender":"male","use_case":"news"}}
+        ]}
+        """#
+        let voices = ElevenLabs.voices(from: Data(json.utf8))
+        #expect(voices.map(\.premade) == [false, false, true, true])
+        // The house voice is the one a venue starts with, when the account has it.
+        #expect(ElevenLabs.houseVoice(among: voices)?.id == "DduhIyyKkOosbP8VefhP")
+        #expect(ElevenLabs.houseVoice(among: Array(voices.dropFirst())) == nil)
+        #expect(ElevenLabs.houseVoice.name == "David - Sports Arena Announcer" && !ElevenLabs.houseVoice.owner.isEmpty)
+        #expect(ElevenLabs.addRequest(ElevenLabs.houseVoice, key: "k").url?.absoluteString
+                == "https://api.elevenlabs.io/v1/voices/add/\(ElevenLabs.houseVoiceOwner)/DduhIyyKkOosbP8VefhP")
+        // The stand-in is a stock voice, never another library voice, and the most caller-like of them.
+        #expect(ElevenLabs.standIn(among: voices, for: "DduhIyyKkOosbP8VefhP")?.id == "stock2")
+        #expect(ElevenLabs.standIn(among: voices, for: "stock2")?.id == "stock1")
+        #expect(ElevenLabs.standIn(among: Array(voices.prefix(2)), for: "lib2") == nil)
+    }
+
+    @Test func theCallerIntroducesTheRaceWithoutGivingItAway() {
+        var random = SystemRandomNumberGenerator()
+        var watched: [Int: Int] = [:], wins = 0
+        for race in races(60) {
+            let lineup = goats(&random)
+            let intro = RaceCallScript.intro(goats: lineup, venue: "The Rusty Anchor", prize: "$25 Gift Card", furlongs: 10, heckling: true, seed: race.result.seed)
+            #expect(intro.count == 3)
+            #expect(intro == RaceCallScript.intro(goats: lineup, venue: "The Rusty Anchor", prize: "$25 Gift Card", furlongs: 10, heckling: true, seed: race.result.seed))
+            // The welcome says where we are and what it is for; it and the last line name no goat,
+            // so a voice service records them once.
+            #expect(intro[0].text.contains("The Rusty Anchor") && intro[0].text.contains("a $25 Gift Card"))
+            #expect(intro[0].goat == nil && intro[2].goat == nil)
+            #expect(!lineup.contains { intro[0].text.contains($0.name) || intro[2].text.contains($0.name) })
+            #expect(intro[0].text.count <= 110)
+            // One of the field is picked out, by number and name, with its tagline.
+            let goat = lineup[intro[1].goat ?? 0]
+            #expect(intro[1].text.contains("number \(goat.number), \(goat.name)") || intro[1].text.contains("lane \(goat.number), \(goat.name)"))
+            #expect(intro[1].text.contains(goat.tagline))
+            #expect(intro.last?.drama == .building)
+            let plain = RaceCallScript.intro(goats: lineup, venue: "The Rusty Anchor", prize: "", furlongs: 10, heckling: false, seed: race.result.seed)
+            #expect(!plain[1].text.contains(lineup[plain[1].goat ?? 0].tagline) && !plain[0].text.contains("$"))
+            watched[intro[1].goat ?? -1, default: 0] += 1
+            if intro[1].goat == race.result.winnerIndex { wins += 1 }
+        }
+        // Who gets picked out says nothing about who wins: every lane has its turn, and the one
+        // picked out wins about one race in eight.
+        #expect(watched.count >= 6)
+        #expect(wins <= 20, "the goat to watch won \(wins) of 60")
+        #expect(RaceCallScript.intro(goats: [], venue: "x", prize: "y", furlongs: 10, heckling: true, seed: 1).isEmpty)
     }
 
     @Test func theSameRaceGetsTheSameCall() {
@@ -2205,6 +2255,10 @@ struct RaceCallTests {
         func error(_ status: Int, _ body: String) -> VoiceError { ElevenLabs.error(status: status, body: Data(body.utf8)) }
         #expect(error(401, #"{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}"#) == .badKey)
         #expect(error(401, #"{"detail":{"status":"quota_exceeded","message":"This request exceeds your quota."}}"#) == .outOfCredit)
+        // A free account can add a voice from the public library but not use it. That is not "out of credit".
+        #expect(error(402, #"{"detail":{"status":"payment_required","message":"Free users cannot use library voices via the API. Please upgrade your subscription to use this voice."}}"#) == .needsPlan)
+        #expect(error(402, #"{"detail":{"status":"payment_required","message":"Payment required."}}"#) == .outOfCredit)
+        #expect(VoiceError.needsPlan.message.contains("paid plan"))
         #expect(error(429, "") == .busy)
         #expect(error(503, "<html>") == .busy)
         #expect(error(404, #"{"detail":{"status":"voice_not_found","message":"A voice with that id does not exist."}}"#) == .noVoice)
@@ -2213,7 +2267,7 @@ struct RaceCallTests {
         // What the service says goes on a TV: one short line of ordinary characters.
         let long = ElevenLabs.message(in: Data(("{\"detail\":\"" + String(repeating: "a", count: 400) + "\\u0007\"}").utf8))
         #expect(long.count == 140)
-        for problem in [VoiceError.noKey, .badKey, .outOfCredit, .busy, .noVoice, .offline, .refused("x")] {
+        for problem in [VoiceError.noKey, .badKey, .outOfCredit, .needsPlan, .busy, .noVoice, .offline, .refused("x")] {
             #expect(!problem.message.isEmpty)
         }
     }

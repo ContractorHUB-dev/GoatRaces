@@ -294,6 +294,20 @@ of those lines is one of the cast's roasts. About 85% of a race is talk; the res
 between lines. Lines never overlap and the finish is always called on the line. Every line is
 also the caption on screen.
 
+**Before the off** (`RaceCallScript.intro`): the bugle plays out, then the caller says where we
+are and what they are running for, picks out one of the field by number, name and tagline, and
+says they are at the post; then the countdown. The first and last of those lines have no goat's
+name in them, so a voice service records them once per venue and prize. The goat picked out is
+drawn without looking at who wins. With no caller the countdown ends with the bugle as before.
+
+**Which voice.** A venue that has not chosen one starts with the house voice, "David - Sports
+Arena Announcer", from ElevenLabs' public library; the app adds it to the account
+(`ElevenLabs.startingVoice`). Library voices need a paid ElevenLabs plan. On a free account the
+service refuses them (402), and then the most caller-like of its stock voices calls instead and
+the Back Office says so; the chosen voice stays chosen for when the plan allows it. With no key,
+no credit or no usable voice at all, the Apple TV's own voice calls the race: a race is never
+called by nobody.
+
 The call is an arc, the way a big race is called (`RaceCallLine.Drama`):
 
 - **Settled**, to halfway: brisk and exact. The front of the field is run through in one breath,

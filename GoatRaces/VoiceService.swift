@@ -53,6 +53,8 @@ struct ServiceVoice: Identifiable, Equatable {
     let name: String
     /// What the service says about it: accent, age, what it suits.
     let about: String
+    /// One of the service's own stock voices, which every plan can use.
+    var premade = false
 }
 
 /// A voice in the service's public library, which anyone can add to their account.
@@ -70,13 +72,14 @@ struct LibraryVoice: Identifiable, Equatable {
 }
 
 enum VoiceError: Error, Equatable {
-    case noKey, badKey, outOfCredit, busy, noVoice, refused(String), offline
+    case noKey, badKey, outOfCredit, needsPlan, busy, noVoice, refused(String), offline
 
     var message: String {
         switch self {
         case .noKey: return "No API key yet. Type it in below."
         case .badKey: return "ElevenLabs did not accept that key."
         case .outOfCredit: return "The ElevenLabs account is out of credit."
+        case .needsPlan: return "That voice is from ElevenLabs' voice library, which a free ElevenLabs account can't use from an app. Move the account to a paid plan, or choose one of its own voices."
         case .busy: return "ElevenLabs is busy. Try again in a moment."
         case .noVoice: return "That voice is not on this ElevenLabs account. Choose another."
         case .refused(let why): return "ElevenLabs said: \(why)"
@@ -134,8 +137,35 @@ struct ElevenLabs {
             guard let id = entry["voice_id"] as? String, let name = entry["name"] as? String else { return nil }
             let labels = (entry["labels"] as? [String: Any] ?? [:]).values.compactMap { $0 as? String }.sorted()
             let about = ([entry["description"] as? String ?? ""] + labels).filter { !$0.isEmpty }.joined(separator: ", ")
-            return ServiceVoice(id: id, name: name, about: about)
+            return ServiceVoice(id: id, name: name, about: about, premade: entry["category"] as? String == "premade")
         }
+    }
+
+    // MARK: Which voice
+
+    /// The voice a venue starts with: David, a booming arena announcer from the public library.
+    static let houseVoice = LibraryVoice(id: "DduhIyyKkOosbP8VefhP", owner: houseVoiceOwner, name: "David - Sports Arena Announcer",
+                                         about: "", preview: nil, added: false)
+    static let houseVoiceOwner = "fd99b11504e8c1aac6e847ea61616cd450db4e2b1b8aaa196c35d58c85fd9f28"
+
+    /// The house voice, if it is already on the account.
+    static func houseVoice(among voices: [ServiceVoice]) -> ServiceVoice? {
+        voices.first { $0.id == houseVoice.id } ?? voices.first { $0.name == houseVoice.name }
+    }
+
+    /// Who calls when the chosen voice is one this account's plan cannot use: the most
+    /// caller-like of the service's stock voices, which every plan can.
+    static func standIn(among voices: [ServiceVoice], for refused: String) -> ServiceVoice? {
+        bestCaller(among: voices.filter { $0.premade && $0.id != refused })
+    }
+
+    /// The voice for a venue that has not chosen one: the house voice, added to the account from
+    /// the library if it is not there yet; failing that, the most caller-like voice it has.
+    func startingVoice() async -> ServiceVoice? {
+        let found = (try? await voices()) ?? []
+        if let house = Self.houseVoice(among: found) { return house }
+        if let id = try? await add(Self.houseVoice) { return ServiceVoice(id: id, name: Self.houseVoice.name, about: "") }
+        return Self.bestCaller(among: found)
     }
 
     /// How much a voice sounds like a race caller, going by its name and how the service describes
@@ -272,6 +302,9 @@ struct ElevenLabs {
         }
         guard let http = response as? HTTPURLResponse else { throw VoiceError.offline }
         if (200..<300).contains(http.statusCode) { return data }
+        #if DEBUG
+        print("voice: the service answered \(http.statusCode): \(Self.message(in: data))")
+        #endif
         throw Self.error(status: http.statusCode, body: data)
     }
 
@@ -279,6 +312,10 @@ struct ElevenLabs {
     static func error(status: Int, body: Data) -> VoiceError {
         let said = message(in: body)
         let lowered = said.lowercased()
+        // A free account asking for a voice from the public library. It has credit; it has the wrong plan.
+        if lowered.contains("library voice") || lowered.contains("free users") || (lowered.contains("upgrade") && lowered.contains("voice")) {
+            return .needsPlan
+        }
         if lowered.contains("quota") || lowered.contains("credit") || status == 402 { return .outOfCredit }
         if lowered.contains("voice") && (status == 404 || lowered.contains("not found") || lowered.contains("does not exist")) { return .noVoice }
         switch status {

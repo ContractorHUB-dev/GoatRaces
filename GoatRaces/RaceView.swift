@@ -28,7 +28,8 @@ struct RaceView: View {
     /// One line of commentary about one goat.
     private struct Quip: Equatable {
         let id: Int
-        let goat: Int
+        /// Nil for a line that is not about one goat, such as the welcome before the off.
+        let goat: Int?
         let text: String
     }
 
@@ -184,7 +185,7 @@ struct RaceView: View {
     private var commentary: some View {
         ZStack {
             if let quip {
-                QuipBanner(goat: goats[quip.goat], text: quip.text)
+                QuipBanner(goat: quip.goat.map { goats[$0] }, text: quip.text)
                     .id(quip.id)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -252,10 +253,16 @@ struct RaceView: View {
                                   pace: show.call.energy.pace)
             : []
         let winnersLine = show.call.hasCaller && show.heckling ? RaceCommentary.winLine(for: goats[result.winnerIndex], seed: result.seed) : ""
-        audio.prepare(call: call, afterwards: winnersLine.isEmpty ? [] : [winnersLine], settings: show.call)
+        // Before the off the caller says where we are, what they are running for and who to watch.
+        let intro = show.call.hasCaller
+            ? RaceCallScript.intro(goats: goats, venue: show.venue.name, prize: show.prizeHeadline, furlongs: result.config.furlongs,
+                                   heckling: show.heckling, seed: result.seed)
+            : []
+        audio.prepare(call: call, intro: intro, afterwards: winnersLine.isEmpty ? [] : [winnersLine], settings: show.call)
         #if DEBUG
         // `-printCall` writes the caller's script to the console, to read a race's call without listening to it.
         if ProcessInfo.processInfo.arguments.contains("-printCall") {
+            for line in intro { print("CALL  intro", line.goat.map { "#\(goats[$0].number)" } ?? "  ", line.text) }
             for line in call {
                 print(String(format: "CALL %5.1fs %-9@ #%d  %@", line.time, line.kind.rawValue as NSString, goats[line.goat].number, line.text as NSString))
             }
@@ -272,11 +279,28 @@ struct RaceView: View {
             waited += 1
         }
         withAnimation(.easeOut(duration: 0.5)) { sceneReady = true }
-        // The bugle plays the call to the post, and the countdown is timed to end as it does.
+        // The bugle plays the call to the post. With no caller the countdown is timed to end as it
+        // does; with one, the bugle plays out, the caller introduces the race, and then they count.
         let bugle = audio.fanfare()
         let counting = 0.9 + 3 * 0.85
-        try? await Task.sleep(nanoseconds: UInt64((0.9 + max(0, bugle + 0.15 - counting)) * 1_000_000_000))
-        if Task.isCancelled { return }
+        if intro.isEmpty {
+            try? await Task.sleep(nanoseconds: UInt64((0.9 + max(0, bugle + 0.15 - counting)) * 1_000_000_000))
+            if Task.isCancelled { return }
+        } else {
+            try? await Task.sleep(nanoseconds: UInt64((bugle + 0.3) * 1_000_000_000))
+            if Task.isCancelled { return }
+            for (index, line) in intro.enumerated() {
+                let seconds = await audio.introduce(line.text)
+                if Task.isCancelled { return }
+                guard seconds > 0 else { continue }
+                quip = Quip(id: -1 - index, goat: line.goat, text: line.text)
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if Task.isCancelled { return }
+            }
+            quip = nil
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if Task.isCancelled { return }
+        }
 
         for count in stride(from: 3, through: 1, by: -1) {
             withAnimation(.spring(duration: 0.35)) { countdown = count }
@@ -487,30 +511,33 @@ private struct Die: View {
 }
 
 private struct QuipBanner: View {
-    let goat: Goat
+    let goat: Goat?
     let text: String
 
     var body: some View {
         HStack(spacing: 16) {
-            ZStack {
-                Circle().fill(goat.color)
-                Circle().stroke(.white, lineWidth: 3)
-                Text("\(goat.number)")
-                    .font(.system(size: 30, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
+            if let goat {
+                ZStack {
+                    Circle().fill(goat.color)
+                    Circle().stroke(.white, lineWidth: 3)
+                    Text("\(goat.number)")
+                        .font(.system(size: goat.number > 9 ? 25 : 30, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 48, height: 48)
             }
-            .frame(width: 48, height: 48)
             Text(text)
                 .font(.system(size: 33, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        .padding(.leading, 8)
+        .padding(.leading, goat == nil ? 28 : 8)
         .padding(.trailing, 28)
         .padding(.vertical, 7)
+        .frame(minHeight: 48 + 14)
         .background(.black.opacity(0.78), in: Capsule())
-        .overlay(Capsule().stroke(goat.color, lineWidth: 3))
+        .overlay(Capsule().stroke(goat?.color ?? Theme.accentSoft, lineWidth: 3))
         .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
     }
 }

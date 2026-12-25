@@ -731,6 +731,9 @@ private struct VoiceLibraryView: View {
         status = "Looking…"
         do {
             found = try await ElevenLabs(key: key).library(search: query)
+            #if DEBUG
+            for voice in found.prefix(8) { print("library voice:", voice.name, "|", voice.id, "|", voice.owner) }
+            #endif
             status = found.isEmpty ? "Nothing found for that. Try another search." : ""
         } catch {
             status = (error as? VoiceError)?.message ?? "Couldn't search the voice library."
@@ -759,7 +762,9 @@ private struct VoiceLibraryView: View {
             let id = try await ElevenLabs(key: key).add(voice)
             store.settings.call.voiceID = id
             store.settings.call.voiceName = String(voice.name.prefix(RaceCallSettings.maxVoiceNameLength))
-            status = "\(voice.name) now calls the races. Go back and choose Hear a sample."
+            // Say something with it straight away: a free account can add a library voice but not use it.
+            let problem = await RaceAudio.shared.test(store.settings.call, line: "And they're off!")
+            status = problem.map { "\(voice.name) is on the account, but it can't call yet. \($0)" } ?? "\(voice.name) now calls the races."
         } catch {
             status = (error as? VoiceError)?.message ?? "Couldn't add that voice."
         }
@@ -797,7 +802,7 @@ private struct CallerView: View {
                 }
                 .pickerStyle(.navigationLink)
             } footer: {
-                Text("The caller describes the race as it happens: the break, who takes the lead, the stretch, the winner. With heckling on, the cast's lines are read out in between. Every line is also shown on screen, so it works in a loud room. Energy sets how fast and how worked up the call is: Flat out is the quickest, and shouts the off and the finish.")
+                Text("The caller describes the race as it happens: the break, who takes the lead, the stretch, the winner. With heckling on, the cast's lines are read out in between. Every line is also shown on screen, so it works in a loud room. Energy sets how fast and how worked up the call is: Flat out is the quickest. Whichever it is, the call builds from the off to a shouted finish.")
             }
 
             if store.settings.call.voice == .service {
@@ -811,6 +816,9 @@ private struct CallerView: View {
                                 ForEach(voices) { Text($0.name).tag($0.id) }
                             }
                             .pickerStyle(.navigationLink)
+                        }
+                        if let notice = RaceAudio.shared.notice {
+                            Text(notice).font(.caption).foregroundStyle(.orange)
                         }
                         Button("Find an announcer voice") { showLibrary = true }
                         LabeledContent("Sent to be voiced so far", value: "\(VoiceClips.shared.charactersVoiced) characters")
@@ -884,9 +892,11 @@ private struct CallerView: View {
             // The ones that sound like announcers come first in the list.
             let found = ElevenLabs.callersFirst(try await ElevenLabs(key: key).voices()) { $0.name + " " + $0.about }
             voices = found
-            if !found.contains(where: { $0.id == store.settings.call.voiceID }), let best = ElevenLabs.bestCaller(among: found) {
-                store.settings.call.voiceID = best.id
-                store.settings.call.voiceName = best.name
+            if !found.contains(where: { $0.id == store.settings.call.voiceID }),
+               let starter = await ElevenLabs(key: key).startingVoice() {
+                store.settings.call.voiceID = starter.id
+                store.settings.call.voiceName = starter.name
+                if !found.contains(where: { $0.id == starter.id }) { voices = [starter] + found }
             }
             if found.isEmpty { status = VoiceError.noVoice.message }
         } catch {

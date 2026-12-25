@@ -15,6 +15,13 @@ final class RaceAudio: NSObject {
 
     /// What went wrong the last time the voice service was asked for something, for the Back Office.
     private(set) var lastProblem: String?
+    /// Why somebody other than the chosen voice is calling, when that is so. For the Back Office.
+    private(set) var notice: String?
+    /// Voices the account's plan turned down, and who calls in their place until the app is restarted
+    /// or a sample is asked for.
+    @ObservationIgnored private var standIns: [String: ServiceVoice] = [:]
+    /// The voice service cannot call this race at all: the Apple TV's own voice does, rather than nobody.
+    @ObservationIgnored private var serviceDown = false
 
     @ObservationIgnored private var settings = RaceCallSettings()
     @ObservationIgnored private var lines: [RaceCallLine] = []
@@ -47,7 +54,7 @@ final class RaceAudio: NSObject {
 
     /// Gets ready for one race: remembers the call and starts collecting its lines.
     /// `afterwards` are lines for the Winner screen, fetched last.
-    func prepare(call: [RaceCallLine], afterwards: [String] = [], settings: RaceCallSettings) {
+    func prepare(call: [RaceCallLine], intro: [RaceIntroLine] = [], afterwards: [String] = [], settings: RaceCallSettings) {
         stop()
         self.settings = settings
         lines = call.sorted { $0.time < $1.time }
@@ -55,12 +62,13 @@ final class RaceAudio: NSObject {
         clips = [:]
         dramas = [:]
         for line in lines { dramas[line.text] = max(line.drama, dramas[line.text] ?? .settled) }
+        for line in intro { dramas[line.text] = line.drama }
         activateSession()
         guard settings.voice == .service else { return }
         // The first words and the finish matter most; then in the order they are needed.
         let urgent = lines.filter { $0.kind == .off || $0.kind == .breakaway || $0.kind == .finish }.map(\.text)
         var seen: Set<String> = []
-        let wanted = (urgent + lines.map(\.text) + afterwards).filter { seen.insert($0).inserted }
+        let wanted = (intro.map(\.text) + urgent + lines.map(\.text) + afterwards).filter { seen.insert($0).inserted }
         fetching = Task { await self.collect(wanted, voice: settings.voiceID) }
     }
 
@@ -71,6 +79,29 @@ final class RaceAudio: NSObject {
         guard settings.sounds else { return 0 }
         play("fanfare", volume: 0.9)
         return shots["fanfare"]?.duration ?? 0
+    }
+
+    /// Says one line of the introduction, between the call to the post and the off, and returns
+    /// how long to leave for it: 0 if there is no voice to say it.
+    func introduce(_ text: String) async -> Double {
+        let about = RaceCallScript.seconds(toSay: text, pace: settings.energy.pace)
+        switch settings.voice {
+        case .off:
+            return 0
+        case .builtIn:
+            say(text, about: about)
+        case .service:
+            // The recording was asked for when the race screen opened; give it a moment more.
+            var waited = 0.0
+            while clips[text] == nil, !serviceDown, fetching != nil, waited < 4 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if Task.isCancelled { return 0 }
+                waited += 0.1
+            }
+            guard clips[text] != nil || serviceDown else { return 0 }
+            say(text, about: about)
+        }
+        return max(0, voiceBusyUntil.timeIntervalSinceNow) + 0.3
     }
 
     /// The off: the bell, and the hooves and crowd start up under it.
@@ -165,6 +196,7 @@ final class RaceAudio: NSObject {
         voiceBusyUntil = .distantPast
         lines = []
         next = 0
+        serviceDown = false
     }
 
     // MARK: The Back Office
@@ -172,6 +204,10 @@ final class RaceAudio: NSObject {
     /// Says a sample line with the settings given, and reports what went wrong, if anything.
     func test(_ settings: RaceCallSettings, line: String) async -> String? {
         stop()
+        // A sample is always of the chosen voice itself, so this is also how to try it again
+        // after changing the account's plan.
+        standIns = [:]
+        notice = nil
         self.settings = settings
         activateSession()
         if settings.sounds { play("bell", volume: 0.5) }
@@ -220,18 +256,12 @@ final class RaceAudio: NSObject {
         case .off:
             return
         case .builtIn:
-            if interrupting { synthesizer.stopSpeaking(at: .immediate) }
-            let utterance = AVSpeechUtterance(string: text)
-            utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-            let drama = dramas[text] ?? .settled
-            utterance.rate = settings.energy.speechRate(drama)
-            utterance.pitchMultiplier = settings.energy.pitch(drama)
-            utterance.volume = master * settings.energy.loudness(drama)
-            synthesizer.speak(utterance)
-            voiceBusyUntil = Date().addingTimeInterval(RaceCallScript.seconds(toSay: text, pace: settings.energy.pace))
+            speak(text, interrupting: interrupting)
         case .service:
             guard let audio = clips[text], let player = try? AVAudioPlayer(data: audio) else {
-                if !interrupting { voiceBusyUntil = Date().addingTimeInterval(seconds) }
+                // No key, no credit, no usable voice: a race is never called by nobody.
+                if serviceDown { speak(text, interrupting: interrupting) }
+                else if !interrupting { voiceBusyUntil = Date().addingTimeInterval(seconds) }
                 return
             }
             if interrupting { voice?.stop() }
@@ -247,21 +277,71 @@ final class RaceAudio: NSObject {
         }
     }
 
+    /// The Apple TV's own voice.
+    private func speak(_ text: String, interrupting: Bool) {
+        if interrupting { synthesizer.stopSpeaking(at: .immediate) }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        let drama = dramas[text] ?? .settled
+        utterance.rate = settings.energy.speechRate(drama)
+        utterance.pitchMultiplier = settings.energy.pitch(drama)
+        utterance.volume = master * settings.energy.loudness(drama)
+        synthesizer.speak(utterance)
+        voiceBusyUntil = Date().addingTimeInterval(RaceCallScript.seconds(toSay: text, pace: settings.energy.pace))
+    }
+
     /// Fetches lines two at a time, in the order given, until told to stop or the service refuses
     /// for a reason that will not get better by asking again.
     private func collect(_ texts: [String], voice: String) async {
         var voiceID = voice
+        var voiceName = settings.voiceName
         if voiceID.isEmpty {
-            // Nobody has chosen a voice yet: take the one that sounds most like a race caller.
-            guard let key = VoiceKey.read() else { lastProblem = VoiceError.noKey.message; return }
-            guard let found = try? await ElevenLabs(key: key).voices(), let best = ElevenLabs.bestCaller(among: found) else {
+            // Nobody has chosen a voice yet: the house announcer, or the most caller-like the account has.
+            guard let key = VoiceKey.read() else { lastProblem = VoiceError.noKey.message; serviceDown = true; return }
+            guard let starter = await ElevenLabs(key: key).startingVoice() else {
                 lastProblem = VoiceError.noVoice.message
+                serviceDown = true
                 return
             }
-            voiceID = best.id
-            SettingsStore.shared.settings.call.voiceID = best.id
-            SettingsStore.shared.settings.call.voiceName = best.name
+            voiceID = starter.id
+            voiceName = starter.name
+            SettingsStore.shared.settings.call.voiceID = starter.id
+            SettingsStore.shared.settings.call.voiceName = starter.name
         }
+        // A voice this account's plan cannot use: one of the service's stock voices calls instead,
+        // and the chosen one stays chosen for when the plan allows it. The first line finds out.
+        if let standIn = standIns[voiceID] {
+            voiceID = standIn.id
+        } else if let first = texts.first {
+            do {
+                clips[first] = try await speech(for: first, voice: voiceID)
+                notice = nil
+            } catch VoiceError.needsPlan {
+                guard let key = VoiceKey.read(), let found = try? await ElevenLabs(key: key).voices(),
+                      let standIn = ElevenLabs.standIn(among: found, for: voiceID) else {
+                    lastProblem = VoiceError.needsPlan.message
+                    serviceDown = true
+                    return
+                }
+                standIns[voiceID] = standIn
+                notice = "\(voiceName.isEmpty ? "The chosen voice" : voiceName) needs a paid ElevenLabs plan, so \(standIn.name) is calling the races for now."
+                voiceID = standIn.id
+            } catch VoiceError.noVoice {
+                // The chosen voice is not on this account: a new key, most likely. Start again as
+                // a venue that has not chosen, which puts the house voice on the account.
+                guard let key = VoiceKey.read(), let starter = await ElevenLabs(key: key).startingVoice() else {
+                    lastProblem = VoiceError.noVoice.message
+                    serviceDown = true
+                    return
+                }
+                voiceID = starter.id
+                SettingsStore.shared.settings.call.voiceID = starter.id
+                SettingsStore.shared.settings.call.voiceName = starter.name
+            } catch {
+                // Anything else is dealt with line by line below.
+            }
+        }
+        if Task.isCancelled { return }
         var queue = texts[...]
         var stopped = false
         await withTaskGroup(of: (String, Result<Data, Error>).self) { group in
@@ -286,7 +366,10 @@ final class RaceAudio: NSObject {
                 case .failure(let error):
                     let problem = error as? VoiceError ?? .offline
                     lastProblem = problem.message
-                    if problem == .noKey || problem == .badKey || problem == .outOfCredit || problem == .noVoice { stopped = true }
+                    if problem == .noKey || problem == .badKey || problem == .outOfCredit || problem == .noVoice || problem == .needsPlan {
+                        stopped = true
+                        serviceDown = true
+                    }
                 }
                 add()
             }

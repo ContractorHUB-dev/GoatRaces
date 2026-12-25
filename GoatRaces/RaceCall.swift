@@ -649,3 +649,59 @@ enum RaceCallScript {
         return lines
     }
 }
+
+/// One thing the caller says between the call to the post and the off.
+struct RaceIntroLine: Equatable {
+    let text: String
+    /// The goat it is about, if it is about one (lane index).
+    let goat: Int?
+    let drama: RaceCallLine.Drama
+}
+
+extension RaceCallScript {
+    /// The introduction: where we are and what they are running for, one of the field to keep an
+    /// eye on, and the field at the post. The first and last lines have no goat's name in them, so
+    /// a voice service records them once per venue and prize, not once per race. Nothing in it
+    /// gives the result away: the goat picked out is drawn without looking at who wins.
+    static func intro(goats: [Goat], venue: String, prize: String, furlongs: Int, heckling: Bool, seed: UInt64) -> [RaceIntroLine] {
+        guard goats.count >= 2 else { return [] }
+        var rng = SeededRNG(seed: seed ^ 0x1470_0DCE_0057)
+        func pick<T>(_ options: [T]) -> T { options[rng.nextFace(sides: options.count) - 1] }
+        let words = [2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight", 9: "Nine", 10: "Ten", 11: "Eleven", 12: "Twelve"]
+        let field = words[goats.count] ?? "\(goats.count)"
+        let place = venue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stake = prize.trimmingCharacters(in: .whitespacesAndNewlines)
+        let race = "the \(furlongs)-Furlong Dash"
+        let welcome: [String]
+        switch (place.isEmpty, stake.isEmpty) {
+        case (false, false):
+            welcome = ["Welcome to \(place) for \(race)! \(field) goats, one winner, and a \(stake) on the line!",
+                       "Good evening from \(place)! It's post time, and they're running for a \(stake)!",
+                       "It's race time at \(place)! \(field) goats go to post, and a \(stake) goes to the winner!"]
+        case (false, true):
+            welcome = ["Welcome to \(place) for \(race)! \(field) goats, and only one winner!",
+                       "It's race time at \(place)! \(field) goats go to post for \(race)!"]
+        case (true, false):
+            welcome = ["It's post time for \(race)! \(field) goats, one winner, and a \(stake) on the line!"]
+        case (true, true):
+            welcome = ["It's post time for \(race)! \(field) goats, and only one winner!"]
+        }
+        var lines = [RaceIntroLine(text: pick(welcome), goat: nil, drama: .settled)]
+
+        let index = rng.nextFace(sides: goats.count) - 1
+        let goat = goats[index]
+        let tagline = goat.tagline.trimmingCharacters(in: .whitespacesAndNewlines)
+        var watch = pick(["Keep an eye on number \(goat.number), \(goat.name)", "One to watch: number \(goat.number), \(goat.name)",
+                          "Out of lane \(goat.number), \(goat.name)"])
+        if heckling, !tagline.isEmpty {
+            watch += ". " + tagline + (tagline.last.map { ".!?".contains($0) } == true ? "" : ".")
+        } else {
+            watch += "!"
+        }
+        lines.append(RaceIntroLine(text: watch, goat: index, drama: .settled))
+
+        lines.append(RaceIntroLine(text: pick(["They're at the post!", "The goats are in the gate!", "The field is set. Here we go!"]),
+                                   goat: nil, drama: .building))
+        return lines
+    }
+}
