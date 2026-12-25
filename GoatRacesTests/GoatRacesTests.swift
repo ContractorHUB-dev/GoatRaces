@@ -2010,9 +2010,14 @@ struct RaceCallTests {
         #expect(ElevenLabs.level(0.49, .settled) == 2 && ElevenLabs.level(nil, .climax) == 4 && ElevenLabs.level(7, .settled) == 4)
         // Moments apart in the build are the same recording; the top of it is sent in capitals to the models that take direction.
         #expect(ElevenLabs.style(.hyped, drama: .driving, excitement: 0.70) == ElevenLabs.style(.hyped, drama: .driving, excitement: 0.80))
-        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.95) == "[shouting] ROOKIE DIGS IN!")
-        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.7) == "[shouting] Rookie digs in!")
-        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_flash_v2_5", energy: .hyped, drama: .driving, excitement: 0.95) == "Rookie digs in!")
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.95) == "[shouting] ROOKIE DIGS IN.")
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.7) == "[shouting] Rookie digs in.")
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_flash_v2_5", energy: .hyped, drama: .driving, excitement: 0.95) == "Rookie digs in.")
+        // The caller drops on the last word of a phrase; only the finish is left as a shout. The caption keeps its marks.
+        #expect(RaceCallScript.cadence("Here comes Rookie! Here comes Rookie!", drama: .driving) == "Here comes Rookie. Here comes Rookie.")
+        #expect(RaceCallScript.cadence("Can Rookie hold on?", drama: .driving) == "Can Rookie hold on?")
+        #expect(RaceCallScript.cadence("Rookie wins it! Number 3!", drama: .climax) == "Rookie wins it! Number 3!")
+        #expect(ElevenLabs.script("Rookie wins it!", model: "eleven_v4_turbo", energy: .hyped, drama: .climax) == "[shouting] ROOKIE WINS IT!")
     }
 
     @Test func aVoiceThePlanCannotUseIsStoodInForByAStockVoice() {
@@ -2143,7 +2148,7 @@ struct RaceCallTests {
         #expect(request.value(forHTTPHeaderField: "xi-api-key") == "sk_test_key")
         #expect(request.url?.absoluteString.contains("sk_test_key") == false)
         let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
-        #expect(body?["text"] as? String == "[excited] And they're off!")
+        #expect(body?["text"] as? String == "[excited] And they're off.")
         #expect(body?["model_id"] as? String == "eleven_v4_turbo")
         #expect((body?["voice_settings"] as? [String: Any])?["speed"] as? Double == 1.2)
     }
@@ -2169,11 +2174,11 @@ struct RaceCallTests {
         }
         #expect(order.allSatisfy { (0.7...1.2).contains($0.speed) && !$0.label.isEmpty })
         // The newer models are told how to say it; the older one would read the direction out, so it is not sent one.
-        #expect(try sent("eleven_v4_turbo", .hyped, peak: true).text == "[shouting] Down the stretch!")
-        #expect(try sent("eleven_v4_turbo", .lively, peak: true).text == "[excited] Down the stretch!")
-        #expect(try sent("eleven_v4_turbo", .flatOut, peak: true).text == "[shouting] Down the stretch!")
-        #expect(try sent("eleven_v4_turbo", .flatOut, peak: false).text == "[excited] Down the stretch!")
-        #expect(try sent("eleven_flash_v2_5", .flatOut, peak: true).text == "Down the stretch!")
+        #expect(try sent("eleven_v4_turbo", .hyped, peak: true).text == "[shouting] Down the stretch.")
+        #expect(try sent("eleven_v4_turbo", .lively, peak: true).text == "[excited] Down the stretch.")
+        #expect(try sent("eleven_v4_turbo", .flatOut, peak: true).text == "[shouting] Down the stretch.")
+        #expect(try sent("eleven_v4_turbo", .flatOut, peak: false).text == "[excited] Down the stretch.")
+        #expect(try sent("eleven_flash_v2_5", .flatOut, peak: true).text == "Down the stretch.")
         // A different delivery is a different recording.
         #expect(Set(order.map { ElevenLabs.style($0, drama: .settled) }).count == 3)
         #expect(Set(RaceCallLine.Drama.allCases.map { ElevenLabs.style(.hyped, drama: $0) }).count == 4)

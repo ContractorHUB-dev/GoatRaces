@@ -329,7 +329,10 @@ steps (lower stability, more style at each), the stretch and the finish are sent
 (at Lively only the finish), and the last step is sent in capitals. A recording is kept per step,
 so recurring lines are still paid for once. The finish is the loudest line but not the quickest:
 the winner's name is given room. The Apple TV's own voice rises in rate and pitch the same way.
-`-printCall` lists each line with its excitement, speed and volume. It is written in that tradition; it copies no caller's own
+`-printCall` lists each line with its excitement, speed and volume. A caller drops on the last word of
+a phrase ("...is off with the lead"), so what is sent to be spoken ends each phrase with a full
+stop (`RaceCallScript.cadence`) while the caption keeps its exclamation marks; only the finish is
+left as a shout. It is written in that tradition; it copies no caller's own
 lines, and the voice is whichever announcer voice the venue picks, never an imitation of a real
 person.
 

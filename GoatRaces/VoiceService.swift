@@ -119,6 +119,7 @@ struct ElevenLabs {
     /// At the very top of the build the line is also sent in capitals, which those models read
     /// as more force still.
     static func script(_ text: String, model: String, energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama, excitement: Double? = nil) -> String {
+        let text = RaceCallScript.cadence(text, drama: drama)
         guard takesDirection(model) else { return text }
         let shouted = energy.shouts(drama)
         return (shouted ? "[shouting] " : "[excited] ") + (shouted && level(excitement, drama) == 4 ? text.uppercased() : text)
@@ -126,7 +127,8 @@ struct ElevenLabs {
 
     /// What tells one recording of a line from another made with a different delivery.
     static func style(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama, excitement: Double? = nil) -> String {
-        energy.rawValue + "\(level(excitement, drama))" + (energy.shouts(drama) ? "!" : "")
+        // The full stop marks recordings made with the falling last word, so older ones are not played.
+        energy.rawValue + "\(level(excitement, drama))" + (energy.shouts(drama) ? "!" : "") + "."
     }
 
     let key: String

@@ -289,7 +289,7 @@ final class RaceAudio: NSObject {
     /// The Apple TV's own voice.
     private func speak(_ text: String, interrupting: Bool) {
         if interrupting { synthesizer.stopSpeaking(at: .immediate) }
-        let utterance = AVSpeechUtterance(string: text)
+        let utterance = AVSpeechUtterance(string: RaceCallScript.cadence(text, drama: dramas[text] ?? .settled))
         utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
         let heat = heat(for: text)
         let pace = dramas[text] == .climax ? RaceCallLine.finishPace : heat

@@ -676,6 +676,17 @@ enum RaceCallScript {
     }
 }
 
+extension RaceCallScript {
+    /// A line as it is said, as against as it is shown. A track caller carries a line along on
+    /// one note and drops on its last word ("...is off with the lead"), where an exclamation mark
+    /// makes a voice lift the last word instead. So what is sent to be spoken ends each phrase
+    /// with a full stop; the caption keeps its exclamation marks. The finish is the one line that
+    /// is left as a shout.
+    static func cadence(_ text: String, drama: RaceCallLine.Drama) -> String {
+        drama == .climax ? text : text.replacingOccurrences(of: "!", with: ".")
+    }
+}
+
 /// One thing the caller says between the call to the post and the off.
 struct RaceIntroLine: Equatable {
     let text: String

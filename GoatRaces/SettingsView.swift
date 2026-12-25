@@ -781,7 +781,7 @@ private struct CallerView: View {
     @State private var working = false
     @State private var showLibrary = ProcessInfo.processInfo.arguments.contains("-settingsVoices")
 
-    private static let sample = "And down the stretch they come! Number four is flying on the outside! It's anybody's race!"
+    private static let sample = "And they're off! Number four is away with the lead! Number seven is second on the outside!"
 
     var body: some View {
         List {
