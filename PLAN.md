@@ -319,11 +319,17 @@ The call is an arc, the way a big race is called (`RaceCallLine.Drama`):
 - **Climax**, the finish: the winner by name and number, and how it was won (in a thriller,
   wire to wire, from the back of the pack, on the line, in a runaway).
 
-The delivery follows the same arc on top of the Energy setting. For ElevenLabs each step lowers
-stability and raises style, the stretch and the finish are sent as `[shouting]` (at Lively only
-the finish), and the TV plays stretch lines faster and everything before it a little quieter, so
-there is somewhere to go. The Apple TV's own voice rises in rate and pitch the same way. The
-crowd swells through the stretch. It is written in that tradition; it copies no caller's own
+The delivery is one long climb on top of the Energy setting. Every line carries an `excitement`
+from 0 at the off to 1 on the line (gentle to halfway, steeper to the top of the stretch, steepest
+from there home), and everything follows it: the TV plays each recording faster (about a third
+faster by the end than at the start, at the same pitch) and louder (from 55% of the set volume to
+all of it), the script allows less time per line and less breath between lines, so more of them
+come, and the crowd swells through the stretch. For ElevenLabs the build is asked for in five
+steps (lower stability, more style at each), the stretch and the finish are sent as `[shouting]`
+(at Lively only the finish), and the last step is sent in capitals. A recording is kept per step,
+so recurring lines are still paid for once. The finish is the loudest line but not the quickest:
+the winner's name is given room. The Apple TV's own voice rises in rate and pitch the same way.
+`-printCall` lists each line with its excitement, speed and volume. It is written in that tradition; it copies no caller's own
 lines, and the voice is whichever announcer voice the venue picks, never an imitation of a real
 person.
 

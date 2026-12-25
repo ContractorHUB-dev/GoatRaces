@@ -41,28 +41,25 @@ struct RaceCallSettings: Codable, Equatable {
         /// The Apple TV's own voice: 0.5 is its ordinary rate.
         var speechRate: Float { [.lively: 0.54, .hyped: 0.58, .flatOut: 0.62][self] ?? 0.56 }
 
-        // The call builds: each of these moves with how far into the race the line comes.
+        // The call builds. `excitement` runs from 0 at the off to 1 on the line, and everything
+        // below climbs with it: a caller gets quicker and louder all the way round, and the last
+        // furlong is nothing like the first.
 
-        /// How much faster a line is played than it was recorded. The finish is the loudest line
-        /// but not the quickest: the winner's name is given room.
-        func playback(_ drama: RaceCallLine.Drama) -> Float {
-            playback + [.settled: 0, .building: 0.03, .driving: 0.07, .climax: 0.02][drama, default: 0]
-        }
-        /// The caller starts a little under full volume, so there is somewhere to go.
-        func loudness(_ drama: RaceCallLine.Drama) -> Float {
-            [.settled: 0.82, .building: 0.91, .driving: 1, .climax: 1][drama, default: 1]
-        }
+        /// How much quicker than its own ordinary pace a caller talks at that point of the race.
+        static func quickening(_ excitement: Double) -> Double { 0.9 + 0.3 * min(max(excitement, 0), 1) }
+        /// How fast the script is written for at that point.
+        func pace(_ excitement: Double) -> Double { pace * Self.quickening(excitement) }
+        /// How much faster a recorded line is played than it was recorded, at the same pitch.
+        func playback(_ excitement: Double) -> Float { min(Float(Double(playback) * Self.quickening(excitement)), 1.5) }
+        /// The caller starts well under full volume, so there is a long way to go.
+        func loudness(_ excitement: Double) -> Float { Float(0.55 + 0.45 * min(max(excitement, 0), 1)) }
         /// Whether a line is shouted: the stretch and the finish, and at Lively only the finish.
         func shouts(_ drama: RaceCallLine.Drama) -> Bool {
             drama == .climax || (drama == .driving && self != .lively)
         }
-        func speechRate(_ drama: RaceCallLine.Drama) -> Float {
-            speechRate + [.settled: 0, .building: 0.012, .driving: 0.03, .climax: 0.012][drama, default: 0]
-        }
-        /// The Apple TV's own voice goes up in pitch as the race does.
-        func pitch(_ drama: RaceCallLine.Drama) -> Float {
-            [.settled: 1.05, .building: 1.11, .driving: 1.18, .climax: 1.24][drama, default: 1.1]
-        }
+        /// The Apple TV's own voice gets quicker and higher the same way.
+        func speechRate(_ excitement: Double) -> Float { speechRate - 0.03 + 0.1 * Float(min(max(excitement, 0), 1)) }
+        func pitch(_ excitement: Double) -> Float { 1.0 + 0.28 * Float(min(max(excitement, 0), 1)) }
     }
 
     static let volumes = [20, 40, 60, 80, 100]
@@ -130,11 +127,14 @@ struct RaceCallLine: Equatable, Identifiable {
         static func < (a: Drama, b: Drama) -> Bool { a.rawValue < b.rawValue }
     }
     let drama: Drama
+    /// How far the race has built when the line is said: 0 at the off, 1 on the line. The caller
+    /// talks quicker and louder with every step of it.
+    let excitement: Double
 
     /// The lines the race builds to: called loudest.
     var isPeak: Bool { drama >= .driving }
 
-    init(id: Int, time: Double, kind: Kind, goat: Int, text: String, seconds: Double? = nil, drama: Drama? = nil) {
+    init(id: Int, time: Double, kind: Kind, goat: Int, text: String, seconds: Double? = nil, drama: Drama? = nil, excitement: Double? = nil) {
         self.id = id
         self.time = time
         self.kind = kind
@@ -146,7 +146,19 @@ struct RaceCallLine: Equatable, Identifiable {
         case .off, .stretch, .late: self.drama = .driving
         default: self.drama = drama ?? .settled
         }
+        // "And they're off!" is a burst before the caller settles; the finish is the top of it.
+        switch kind {
+        case .finish: self.excitement = 1
+        case .off: self.excitement = 0.5
+        default: self.excitement = min(max(excitement ?? Self.usual(self.drama), 0), 1)
+        }
     }
+
+    /// The finish is the loudest line but not the quickest: the winner's name is given room.
+    static let finishPace = 0.7
+
+    /// About how far a race has built by each part of the call, when nothing more exact is known.
+    static func usual(_ drama: Drama) -> Double { [.settled: 0.2, .building: 0.45, .driving: 0.8, .climax: 1][drama, default: 0.2] }
 }
 
 /// Writes the call for one race.
@@ -165,7 +177,6 @@ enum RaceCallScript {
     /// Seconds between samples of the running order.
     private static let step = 0.25
     /// Silence left between two lines.
-    private static let breath = 0.3
 
     /// About how long a line takes to say. `pace` 1 is an ordinary speaking voice; a caller in
     /// full cry gets through the same words sooner.
@@ -196,8 +207,6 @@ enum RaceCallScript {
 
     static func plan(timeline: RaceTimeline, goats: [Goat], winner: Int, heckling: Bool, seed: UInt64, pace: Double = 1) -> [RaceCallLine] {
         guard goats.count == timeline.goatCount, goats.indices.contains(winner), timeline.duration > 6 else { return [] }
-        // A quicker caller says each line sooner, so more of them fit.
-        func spoken(_ text: String) -> Double { seconds(toSay: text, pace: pace) }
         var rng = SeededRNG(seed: seed ^ 0xCA11_0F7E_60A7)
         func pick<T>(_ options: [T]) -> T { options[rng.nextFace(sides: options.count) - 1] }
         /// One of the ways of saying it, preferring one not yet used in this race.
@@ -230,6 +239,20 @@ enum RaceCallScript {
         func drama(at time: Double) -> RaceCallLine.Drama {
             time >= drive - 0.01 ? .driving : time >= half - 0.01 ? .building : .settled
         }
+
+        // The build is one long climb: gentle to halfway, steeper to the top of the stretch, and
+        // steepest of all from there to the line.
+        func heat(at time: Double) -> Double {
+            if time <= half { return 0.3 * max(time, 0) / max(half, 1) }
+            if time <= drive { return 0.3 + 0.3 * (time - half) / max(drive - half, 1) }
+            return min(0.6 + 0.4 * (time - drive) / max(duration - drive, 1), 1)
+        }
+        // A quicker caller says each line sooner, so more of them fit: more and more of them as
+        // the race goes on, with less and less of a breath between.
+        func spoken(_ text: String, at time: Double) -> Double {
+            seconds(toSay: text, pace: pace * RaceCallSettings.Energy.quickening(heat(at: time)))
+        }
+        func breath(at time: Double) -> Double { 0.32 - 0.22 * heat(at: time) }
 
         /// A line that would like to start at `time` and is not worth saying after `latest`.
         struct Wish { let time: Double; let latest: Double; let rank: Int; let kind: RaceCallLine.Kind; let goat: Int; let text: String }
@@ -348,20 +371,22 @@ enum RaceCallScript {
             ])
         }
         // Timed to end just before the line, however long the names are.
-        let lateAt = max(duration - 0.5 - spoken(lateText), duration - 7)
+        // (Measured at the slowest it could be said in that window, so it always fits.)
+        let lateAt = max(duration - 0.45 - spoken(lateText, at: duration - 7), duration - 7)
         wishes.append(Wish(time: lateAt, latest: lateAt, rank: 10, kind: .late, goat: winner, text: lateText))
 
         // Place the lines that matter most first; a line that cannot fit near its moment is dropped.
         var placed: [(start: Double, end: Double, wish: Wish)] = []
         let offText = fresh(["And they're off!", "They're off and running!", "And away they go!"])
-        placed.append((0, spoken(offText) + breath, Wish(time: 0, latest: 0, rank: 11, kind: .off, goat: early, text: offText)))
+        placed.append((0, spoken(offText, at: 0) + breath(at: 0), Wish(time: 0, latest: 0, rank: 11, kind: .off, goat: early, text: offText)))
         let lastWord = duration - 0.4   // everything before the finish is said by here
         for wish in wishes.sorted(by: { ($0.rank, -$0.time) > ($1.rank, -$1.time) }) {
-            let length = spoken(wish.text) + breath
+            let pause = breath(at: wish.time)
+            let length = spoken(wish.text, at: wish.time) + pause
             var start = wish.time
             var fits = false
             while start <= wish.latest {
-                if start + length - breath <= lastWord, !placed.contains(where: { start < $0.end && $0.start < start + length }) {
+                if start + length - pause <= lastWord, !placed.contains(where: { start < $0.end && $0.start < start + length }) {
                     fits = true
                     break
                 }
@@ -518,7 +543,7 @@ enum RaceCallScript {
                 // Down the stretch a caller says the same thing again and again; before it, not twice in half a minute.
                 let wait = flatOut ? 7.0 : again
                 return options.filter {
-                    (sameGoat || $0.goat != previous) && !said.contains($0.text) && spoken($0.text) + breath <= room
+                    (sameGoat || $0.goat != previous) && !said.contains($0.text) && spoken($0.text, at: time) + breath(at: time) <= room
                         && (repeats ? time - (lastSaid[$0.text] ?? -wait) >= wait : !used.contains($0.text))
                 }
             }
@@ -587,7 +612,7 @@ enum RaceCallScript {
             while next.start - at >= 1.0 {
                 // Nothing fits while the field is changing places: look again a moment later.
                 guard let wish = gapFiller(at: at, room: next.start - at, after: previous) else { at += 0.5; continue }
-                let length = spoken(wish.text) + breath
+                let length = spoken(wish.text, at: at) + breath(at: at)
                 filled.append((at, at + length, wish))
                 previous = wish.goat
                 at += length
@@ -643,9 +668,10 @@ enum RaceCallScript {
         }
         var lines = filled.enumerated().map { offset, entry in
             RaceCallLine(id: offset, time: entry.start, kind: entry.wish.kind, goat: entry.wish.goat, text: entry.wish.text,
-                         seconds: spoken(entry.wish.text), drama: drama(at: entry.start))
+                         seconds: spoken(entry.wish.text, at: entry.start), drama: drama(at: entry.start), excitement: heat(at: entry.start))
         }
-        lines.append(RaceCallLine(id: lines.count, time: duration, kind: .finish, goat: winner, text: finish, seconds: spoken(finish)))
+        lines.append(RaceCallLine(id: lines.count, time: duration, kind: .finish, goat: winner, text: finish,
+                                  seconds: seconds(toSay: finish, pace: pace * RaceCallSettings.Energy.quickening(RaceCallLine.finishPace))))
         return lines
     }
 }
@@ -656,6 +682,8 @@ struct RaceIntroLine: Equatable {
     /// The goat it is about, if it is about one (lane index).
     let goat: Int?
     let drama: RaceCallLine.Drama
+    /// Before the off the caller is warming up: see `RaceCallLine.excitement`.
+    var excitement: Double { drama == .settled ? 0.25 : 0.4 }
 }
 
 extension RaceCallScript {

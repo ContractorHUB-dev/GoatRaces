@@ -98,10 +98,16 @@ struct ElevenLabs {
     /// How the caller should sound: a wide emotional range, plenty of style, and as quick as the
     /// energy setting asks for.
     /// Both are pushed further the later in the race the line comes.
-    static func delivery(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama = .settled) -> [String: Any] {
-        let lift = Double(drama.rawValue)
-        return ["stability": max(0.1, energy.stability - 0.05 * lift), "similarity_boost": 0.75,
-                "style": min(1, energy.style + 0.08 * lift), "use_speaker_boost": true, "speed": energy.speed]
+    static func delivery(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama = .settled, excitement: Double? = nil) -> [String: Any] {
+        let lift = Double(level(excitement, drama))
+        return ["stability": max(0.1, energy.stability + 0.07 - 0.05 * lift), "similarity_boost": 0.75,
+                "style": min(1, energy.style - 0.12 + 0.055 * lift), "use_speaker_boost": true, "speed": energy.speed]
+    }
+
+    /// The build in five steps, 0 to 4. A recording is made (and kept) for a step, not for an
+    /// exact moment, so a line that comes up race after race is still only paid for once a step.
+    static func level(_ excitement: Double?, _ drama: RaceCallLine.Drama) -> Int {
+        Int((min(max(excitement ?? RaceCallLine.usual(drama), 0), 1) * 4).rounded())
     }
 
     /// The newer models act on a direction in square brackets; the older ones would read it out.
@@ -110,14 +116,17 @@ struct ElevenLabs {
     }
 
     /// What is sent to be spoken: the line, with a direction for the models that take one.
-    static func script(_ text: String, model: String, energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama) -> String {
+    /// At the very top of the build the line is also sent in capitals, which those models read
+    /// as more force still.
+    static func script(_ text: String, model: String, energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama, excitement: Double? = nil) -> String {
         guard takesDirection(model) else { return text }
-        return (energy.shouts(drama) ? "[shouting] " : "[excited] ") + text
+        let shouted = energy.shouts(drama)
+        return (shouted ? "[shouting] " : "[excited] ") + (shouted && level(excitement, drama) == 4 ? text.uppercased() : text)
     }
 
     /// What tells one recording of a line from another made with a different delivery.
-    static func style(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama) -> String {
-        energy.rawValue + String(repeating: "+", count: drama.rawValue) + (energy.shouts(drama) ? "!" : "")
+    static func style(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama, excitement: Double? = nil) -> String {
+        energy.rawValue + "\(level(excitement, drama))" + (energy.shouts(drama) ? "!" : "")
     }
 
     let key: String
@@ -264,11 +273,12 @@ struct ElevenLabs {
     // MARK: Speech
 
     /// One line, spoken, as MP3.
-    func speech(_ text: String, voice: String, energy: RaceCallSettings.Energy = .hyped, drama: RaceCallLine.Drama = .settled) async throws -> Data {
+    func speech(_ text: String, voice: String, energy: RaceCallSettings.Energy = .hyped, drama: RaceCallLine.Drama = .settled,
+                excitement: Double? = nil) async throws -> Data {
         var refusal = VoiceError.refused("no model accepted the request")
         for (index, model) in Self.models.enumerated() {
             do {
-                return try await send(Self.speechRequest(text: text, voice: voice, model: model, key: key, energy: energy, drama: drama))
+                return try await send(Self.speechRequest(text: text, voice: voice, model: model, key: key, energy: energy, drama: drama, excitement: excitement))
             } catch VoiceError.refused(let why) where index < Self.models.count - 1 {
                 refusal = .refused(why)   // most likely this account cannot use that model: try the next
                 #if DEBUG
@@ -280,14 +290,15 @@ struct ElevenLabs {
     }
 
     static func speechRequest(text: String, voice: String, model: String, key: String,
-                              energy: RaceCallSettings.Energy = .hyped, drama: RaceCallLine.Drama = .settled) -> URLRequest {
+                              energy: RaceCallSettings.Energy = .hyped, drama: RaceCallLine.Drama = .settled, excitement: Double? = nil) -> URLRequest {
         var request = URLRequest(url: URL(string: host + "/v1/text-to-speech/\(voice)?output_format=mp3_44100_128")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
         request.setValue(key, forHTTPHeaderField: "xi-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "text": script(text, model: model, energy: energy, drama: drama), "model_id": model, "voice_settings": delivery(energy, drama: drama),
+            "text": script(text, model: model, energy: energy, drama: drama, excitement: excitement), "model_id": model,
+            "voice_settings": delivery(energy, drama: drama, excitement: excitement),
         ])
         return request
     }

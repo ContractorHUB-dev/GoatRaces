@@ -264,7 +264,9 @@ struct RaceView: View {
         if ProcessInfo.processInfo.arguments.contains("-printCall") {
             for line in intro { print("CALL  intro", line.goat.map { "#\(goats[$0].number)" } ?? "  ", line.text) }
             for line in call {
-                print(String(format: "CALL %5.1fs %-9@ #%d  %@", line.time, line.kind.rawValue as NSString, goats[line.goat].number, line.text as NSString))
+                print(String(format: "CALL %5.1fs %-9@ heat %.2f  speed x%.2f  volume %3.0f%%  #%d  %@", line.time, line.kind.rawValue as NSString, line.excitement,
+                             show.call.energy.playback(line.kind == .finish ? RaceCallLine.finishPace : line.excitement),
+                             100 * show.call.energy.loudness(line.excitement), goats[line.goat].number, line.text as NSString))
             }
             let talking = call.dropLast().reduce(0) { $0 + $1.seconds }
             print(String(format: "CALL race lasts %.1fs, %d lines, talking for %.0f%% of it, %d characters; winner's line: %@", scene.timeline.duration,

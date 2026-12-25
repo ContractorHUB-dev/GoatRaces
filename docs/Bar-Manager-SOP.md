@@ -173,7 +173,7 @@ on screen as a caption.
   check it. Without a key the race still has captions and sound effects.
 - **The voice** starts as "David - Sports Arena Announcer", which needs a paid ElevenLabs plan. On a free account another voice calls instead and this page says why. If the key or the credit runs out, the Apple TV's own voice takes over so a race is never silent.
 - **Before each race**, after the bugle, the caller welcomes the room, names the prize and picks out one goat to watch.
-- **Energy** sets how fast and excited the call is: Lively, Hyped or Flat out. Whatever you pick, the call builds like a big race: brisk early, tighter from halfway, shouting down the stretch, and one big call on the line that says how it was won.
+- **Energy** sets how fast and excited the call is: Lively, Hyped or Flat out. Whatever you pick, the call builds like a big race: it starts measured and gets quicker and louder with every line, shouting down the stretch, with one big call on the line that says how it was won. If the early part is too quiet for your room, turn the TV up rather than the Energy.
 - If the caller sounds slow, it is the voice. On the same page choose **Find an announcer
   voice**: press a voice once to hear it, press it again to use it. It is added to the
   ElevenLabs account.

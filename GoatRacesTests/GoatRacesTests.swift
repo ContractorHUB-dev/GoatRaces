@@ -1951,6 +1951,16 @@ struct RaceCallTests {
             }
             #expect(call.last?.drama == .climax)
             #expect(call.dropLast().allSatisfy { $0.drama < .climax })
+            // And it is one long climb: every line is called with more behind it than the last.
+            let body = Array(call.dropFirst().dropLast())
+            for (line, next) in zip(body, body.dropFirst()) {
+                #expect(line.excitement <= next.excitement)
+            }
+            #expect((body.first?.excitement ?? 1) < 0.15 && (body.last?.excitement ?? 0) > 0.85 && call.last?.excitement == 1)
+            // The same words take less time late in the race than early in it.
+            let early = body.prefix(3).reduce(0.0) { $0 + Double($1.text.count) / $1.seconds } / 3
+            let late = body.suffix(3).reduce(0.0) { $0 + Double($1.text.count) / $1.seconds } / 3
+            #expect(late > early * 1.1, "\(late) characters a second at the end against \(early) at the start")
             #expect(call.contains { $0.drama == .settled } && call.contains { $0.drama == .building })
             let drive = call.dropFirst().dropLast().filter { $0.drama == .driving }
             #expect(drive.count >= 3, "the stretch should have a few lines, got \(drive.map(\.text))")
@@ -1966,31 +1976,43 @@ struct RaceCallTests {
         }
     }
 
-    @Test func theVoiceIsPushedHarderAsTheRaceGoesOn() throws {
+    @Test func theCallerGetsQuickerAndLouderAllTheWayRound() throws {
+        let steps = Array(stride(from: 0.0, through: 1.0, by: 0.1))
         for energy in RaceCallSettings.Energy.allCases {
-            let steps: [RaceCallLine.Drama] = [.settled, .building, .driving]
-            for (calmer, wilder) in zip(steps, steps.dropFirst()) {
-                #expect(energy.playback(calmer) < energy.playback(wilder))
-                #expect(energy.loudness(calmer) < energy.loudness(wilder))
-                #expect(energy.speechRate(calmer) < energy.speechRate(wilder))
-                #expect(energy.pitch(calmer) < energy.pitch(wilder))
-                let before = ElevenLabs.delivery(energy, drama: calmer), after = ElevenLabs.delivery(energy, drama: wilder)
+            for (earlier, later) in zip(steps, steps.dropFirst()) {
+                #expect(energy.playback(earlier) < energy.playback(later))
+                #expect(energy.loudness(earlier) < energy.loudness(later))
+                #expect(energy.speechRate(earlier) < energy.speechRate(later))
+                #expect(energy.pitch(earlier) < energy.pitch(later))
+                #expect(energy.pace(earlier) < energy.pace(later))
+            }
+            // A long way from the first furlong to the last: about a third quicker and nearly twice as loud.
+            #expect(energy.playback(1) / energy.playback(0) >= 1.3)
+            #expect(energy.loudness(1) == 1 && energy.loudness(0) <= 0.6)
+            #expect((0.5...2).contains(energy.playback(0)) && (0.5...2).contains(energy.playback(1)))
+            // The finish is the loudest line but not the quickest.
+            #expect(energy.playback(RaceCallLine.finishPace) < energy.playback(1))
+            #expect(energy.shouts(.climax) && !energy.shouts(.settled) && !energy.shouts(.building))
+            // What the voice service is asked for climbs in five steps, each its own recording.
+            var sent: [[String: Any]] = []
+            for step in 0...4 { sent.append(ElevenLabs.delivery(energy, drama: .building, excitement: Double(step) / 4)) }
+            for (before, after) in zip(sent, sent.dropFirst()) {
                 #expect((before["stability"] as? Double ?? 0) > (after["stability"] as? Double ?? 0))
                 #expect((before["style"] as? Double ?? 0) < (after["style"] as? Double ?? 0))
             }
-            // The finish is the loudest and highest line, with the winner's name given room.
-            #expect(energy.loudness(.climax) == 1 && energy.pitch(.climax) > energy.pitch(.driving))
-            #expect(energy.playback(.climax) < energy.playback(.driving))
-            #expect(energy.shouts(.climax) && !energy.shouts(.settled) && !energy.shouts(.building))
-            #expect(energy.playback(.settled) == energy.playback)
-            for drama in RaceCallLine.Drama.allCases {
-                let sent = ElevenLabs.delivery(energy, drama: drama)
-                #expect((0.1...1).contains(sent["stability"] as? Double ?? -1) && (0...1).contains(sent["style"] as? Double ?? -1))
-                #expect(sent["speed"] as? Double == energy.speed)
-                #expect((0.5...2).contains(energy.playback(drama)))
+            for one in sent {
+                #expect((0.1...1).contains(one["stability"] as? Double ?? -1) && (0...1).contains(one["style"] as? Double ?? -1))
+                #expect(one["speed"] as? Double == energy.speed)
             }
+            #expect(Set((0...4).map { ElevenLabs.style(energy, drama: .building, excitement: Double($0) / 4) }).count == 5)
         }
         #expect(!RaceCallSettings.Energy.lively.shouts(.driving) && RaceCallSettings.Energy.hyped.shouts(.driving))
+        #expect(ElevenLabs.level(0.49, .settled) == 2 && ElevenLabs.level(nil, .climax) == 4 && ElevenLabs.level(7, .settled) == 4)
+        // Moments apart in the build are the same recording; the top of it is sent in capitals to the models that take direction.
+        #expect(ElevenLabs.style(.hyped, drama: .driving, excitement: 0.70) == ElevenLabs.style(.hyped, drama: .driving, excitement: 0.80))
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.95) == "[shouting] ROOKIE DIGS IN!")
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.7) == "[shouting] Rookie digs in!")
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_flash_v2_5", energy: .hyped, drama: .driving, excitement: 0.95) == "Rookie digs in!")
     }
 
     @Test func aVoiceThePlanCannotUseIsStoodInForByAStockVoice() {
