@@ -181,6 +181,8 @@ enum SettingsWebPage {
     <div class="row"><label for="showDice">Show the dice rolls</label><input id="showDice" type="checkbox"></div>
     <p class="note">Every race is decided by a die with a side for each goat: each roll moves that number's goat one furlong. Turn this on to show each roll on the race screen.</p>
     <div id="callerBox"></div>
+    <div class="row"><label for="comebackFinish">Comeback finish</label><input id="comebackFinish" type="checkbox"></div>
+    <p class="note">The winner comes from behind in the final stretch. This changes the animation only. Odds, placings and prizes stay the same.</p>
     <div class="row"><label for="callSounds">Fanfare, bell, hooves and crowd</label><input id="callSounds" type="checkbox"></div>
     <p class="note" id="callerNote"></p>
   </section>
@@ -578,6 +580,7 @@ enum SettingsWebPage {
     if (document.activeElement !== $('wifi')) { $('wifi').value = settings.wifiName || ''; }
     $('heckling').checked = settings.heckling !== false;
     $('showDice').checked = settings.showDice === true;
+    $('comebackFinish').checked = settings.comebackFinish === true;
     var call = settings.call || (settings.call = {});
     $('callerBox').replaceChildren(
       choose('Who calls the race', catalog.callers, call.voice || 'service', function (value) { call.voice = value; save(); }),
@@ -678,6 +681,7 @@ enum SettingsWebPage {
 
   $('heckling').onchange = function () { settings.heckling = $('heckling').checked; save(); };
   $('showDice').onchange = function () { settings.showDice = $('showDice').checked; save(); };
+  $('comebackFinish').onchange = function () { settings.comebackFinish = $('comebackFinish').checked; save(); };
   $('callSounds').onchange = function () { (settings.call || (settings.call = {})).sounds = $('callSounds').checked; save(); };
   // A typed prize becomes the prize and goes on the saved list.
   function usePrize() {

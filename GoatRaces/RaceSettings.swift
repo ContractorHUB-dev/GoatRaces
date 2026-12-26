@@ -123,6 +123,8 @@ struct RaceSettings: Codable, Equatable {
     var byPicks: PickFix = .none
     /// Whether races are picked to come down to the wire (`Rigging.race(tight:)`).
     var tightRace = false
+    /// Stage a late pass in the animation without changing the result.
+    var comebackFinish = false
     /// What guests pick on their phones: the winner, or an exacta, trifecta or superfecta.
     var pickKind: PickKind = .win
     /// What getting only the front of an exacta, trifecta or superfecta right wins: the winner
@@ -180,6 +182,7 @@ struct RaceSettings: Codable, Equatable {
         showDice = try c.decodeIfPresent(Bool.self, forKey: .showDice) ?? false
         byPicks = (try? c.decodeIfPresent(PickFix.self, forKey: .byPicks)) ?? .none
         tightRace = try c.decodeIfPresent(Bool.self, forKey: .tightRace) ?? false
+        comebackFinish = try c.decodeIfPresent(Bool.self, forKey: .comebackFinish) ?? false
         pickKind = (try? c.decodeIfPresent(PickKind.self, forKey: .pickKind)) ?? .win
         lesserPrizes = (try? c.decodeIfPresent([String].self, forKey: .lesserPrizes)) ?? ["", "", ""]
         prize = try c.decodeIfPresent(String.self, forKey: .prize) ?? ""
@@ -283,6 +286,7 @@ struct RaceSettings: Codable, Equatable {
         clean.showDice = showDice
         clean.byPicks = byPicks
         clean.tightRace = tightRace
+        clean.comebackFinish = comebackFinish
         clean.pickKind = pickKind
         clean.lesserPrizes = (0..<3).map { $0 < lesserPrizes.count ? Self.clip(lesserPrizes[$0], to: Self.maxPrizeLength) ?? "" : "" }
         clean.prize = Self.clip(prize, to: Self.maxPrizeLength) ?? ""

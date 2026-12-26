@@ -11,7 +11,7 @@ import Foundation
 /// - every goat only ever moves forward;
 /// - nobody reaches the finish before `duration`;
 /// - at `duration` the engine's winner is exactly on the line and everyone else is short of it;
-/// - a goat that is ahead on the dice at any instant is ahead on screen.
+/// - only the optional comeback animation can change the running order before the finish.
 struct RaceTimeline {
     /// Seconds from the start until the winner crosses the line.
     let duration: Double
@@ -26,6 +26,7 @@ struct RaceTimeline {
     private let furlongs: Double
     private let curves: [MonotoneCurve]
     private let rampTotal: Double
+    private let comebackGoat: Int?
 
     /// Seconds over which the field gets up to speed from a standing start.
     private static let startRamp = 1.5
@@ -43,7 +44,7 @@ struct RaceTimeline {
 
     /// `seconds` is about how long the race should run (a house rule); 0 leaves it at the standard
     /// 60 to 90. Either way a race decided in few rolls runs a little shorter than one that took many.
-    init(result: RaceResult, courseLength: Double, seconds: Int = 0) {
+    init(result: RaceResult, courseLength: Double, seconds: Int = 0, comebackFinish: Bool = false) {
         let rollsToFinish = result.firstPlaceRollIndex + 1
         // A typical race is decided in about 48 rolls, which this puts at a little over 70 seconds.
         let standard = min(max(Double(rollsToFinish) * 1.5, 60), 90)
@@ -51,6 +52,7 @@ struct RaceTimeline {
         self.duration = duration
         self.courseLength = courseLength
         goatCount = result.config.goatCount
+        comebackGoat = comebackFinish && result.config.goatCount > 1 ? result.winnerIndex : nil
         furlongs = Double(result.config.furlongs)
         rampTotal = Self.ramp(duration)
 
@@ -105,6 +107,30 @@ struct RaceTimeline {
 
     private func racing(_ goat: Int, _ time: Double) -> Double {
         let pace = pace(time)
+        let normal = raceDistance(goat, at: time, pace: pace)
+        guard goat == comebackGoat, time < duration else { return normal }
+
+        // Ease back through midrace, then release over the final 12% (at most ten seconds).
+        // Only hold back a goat that would otherwise be closer than two lengths to the lead.
+        let progress = pace / furlongs
+        guard progress > 0.25 else { return normal }
+        var leader = 0.0
+        for rival in 0..<goatCount where rival != goat {
+            leader = max(leader, raceDistance(rival, at: time, pace: pace))
+        }
+        let trailing = max(0, leader - 4)
+        guard normal > trailing else { return normal }
+        let hold = Self.ease((progress - 0.25) / 0.45)
+        let remaining = Self.ease((duration - time) / min(duration * 0.12, 10))
+        return normal - (normal - trailing) * hold * remaining
+    }
+
+    private static func ease(_ fraction: Double) -> Double {
+        let x = min(max(fraction, 0), 1)
+        return x * x * (3 - 2 * x)
+    }
+
+    private func raceDistance(_ goat: Int, at time: Double, pace: Double) -> Double {
         let gap = curves[goat].value(at: time) - pace   // furlongs ahead of (+) or behind (-) the pace
         let shown = gap >= 0 ? gap : -Self.maxTrail * (1 - exp(gap / Self.maxTrail))
         return courseLength * pace / furlongs + Self.gapScale * shown

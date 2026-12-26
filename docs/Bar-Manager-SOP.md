@@ -58,7 +58,9 @@ Otherwise the screen saver covers the screen between races.
    race.
 3. Click the remote (or press **Call to the post** on the staff page, below). The bugle plays
    and the **start screen** comes up: a QR code, tonight's prize, the goats, a clock counting
-   down to the race, and a **Start the Race** button.
+   down to the race, and a **Start the Race** button. The headline reads **Scan QR code now
+   to pick your goat in the next race**. Scanning is step 1. A local-only code also shows a
+   Wi-Fi note below the steps.
 
 ### Connect your phone as the staff remote
 
@@ -146,6 +148,12 @@ whether the dice rolls are shown, **Tight race**, and **Fix this race for**, whi
 races and shows the one with the closest finish, so the winner gets there by a nose instead of
 by daylight. It does not change who wins: with nothing rigged, every goat is still as likely as
 any other. It stays on until you turn it off.
+
+**Comeback finish** is under **The show** on the phone or tablet Back Office page with the
+admin code. Turn it on before the race starts to see the winner charge from behind in the
+final stretch. The switch starts off and stays as you set it. It works with Tight race and
+the existing odds settings. It changes only the animation and the call. All placings and
+prizes stay the same.
 
 **Who can play** sets how guests get into the race:
 
@@ -277,8 +285,8 @@ Whoever set up Goat Races for you gives you a **public address** (it looks like
    network**. Type the address into **Public address**.
 2. **Connection** should say **Connected** within a few seconds. The Apple TV needs internet
    access for this, on whatever network it is on.
-3. From now on the QR code on the start screen leads to the public address, and the "Join the
-   bar's Wi-Fi" step is gone from the screen. Guests scan and play from any network.
+3. From now on the QR code on the start screen leads to the public address and the Wi-Fi
+   note disappears. Guests scan and play from any network.
 
 What changes when a public address is in use:
 
