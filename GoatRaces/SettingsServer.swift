@@ -127,10 +127,18 @@ struct AttemptLimiter {
     static let perClient = 5
     static let overall = 40
 
-    var perClient = AttemptLimiter.perClient
-    var overall = AttemptLimiter.overall
-    var window = AttemptLimiter.window
+    var perClient: Int
+    var overall: Int
+    var window: TimeInterval
     private var failures: [(client: String, at: Date)] = []
+
+    // Written out: older compilers (the one on GitHub's Macs) hide the one Swift would make,
+    // because of the private property above.
+    init(perClient: Int = AttemptLimiter.perClient, overall: Int = AttemptLimiter.overall, window: TimeInterval = AttemptLimiter.window) {
+        self.perClient = perClient
+        self.overall = overall
+        self.window = window
+    }
 
     mutating func isLocked(_ client: String, now: Date) -> Bool {
         failures.removeAll { now.timeIntervalSince($0.at) > window }
