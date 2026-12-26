@@ -4,6 +4,9 @@ import Observation
 @Observable
 final class AppCoordinator {
     enum Phase: Equatable {
+        /// Nothing called: the logo is up until staff call a race to the post.
+        case idle
+        /// Called to the post: the start screen, with the code to scan and the clock running.
         case ready
         case racing(RaceResult)
         case winner(RaceResult)
@@ -15,7 +18,7 @@ final class AppCoordinator {
         case flat      // original 2D lanes (FlatRaceView)
     }
 
-    var phase: Phase = .ready
+    var phase: Phase = .idle
     var config: RaceConfig = .standard
     var raceStyle: RaceStyle = .scene3D
     /// Who is running under which number. Redrawn for every race; shown on the Ready screen first.
@@ -33,30 +36,63 @@ final class AppCoordinator {
         self.settings = settings
         self.room = room
         lineup = Goat.lineup(settings: settings.settings)   // this house's cast and field, not another store's
-        room.open(with: lineup)
-        scheduleNextRace()
+        rest()
     }
 
-    /// Sets when the next race starts on its own, if the house rules say races run on a schedule.
+    /// Between races. A house that runs races on a schedule goes straight to the post for the
+    /// next one; any other waits on the logo until staff call it.
+    private func rest(now: Date = Date()) {
+        if settings.settings.rules.raceEveryMinutes > 0 {
+            room.open(with: lineup)
+            phase = .ready
+            scheduleNextRace(now: now)
+        } else {
+            room.rest(with: lineup)
+            phase = .idle
+        }
+    }
+
+    /// Staff call the race to the post: the bugle, the start screen with the code to scan, and
+    /// (unless the house starts races by hand) a clock that starts the race when it runs out.
+    func callToPost(now: Date = Date()) {
+        guard phase == .idle else { return }
+        room.open(with: lineup)
+        phase = .ready
+        scheduleNextRace(now: now)
+    }
+
+    /// Sets when the race on the start screen goes off by itself: the schedule's gap if races
+    /// run themselves, else the house's picking time. Neither: it waits for staff.
     func scheduleNextRace(now: Date = Date()) {
-        let minutes = settings.settings.rules.raceEveryMinutes
+        let minutes = settings.settings.rules.minutesToPost
         room.startsAt = minutes > 0 && phase == .ready ? now.addingTimeInterval(Double(minutes) * 60) : nil
     }
 
     /// Called every second while the Ready screen is up and nobody is in the Back Office.
     func tick(now: Date = Date()) {
+        // Staff can start the race, or bring the start screen back, from the staff page.
+        switch (room.takeAsk(now: now), phase) {
+        case (.start, .idle): callToPost(now: now); return
+        case (.start, .ready): startRace(); return
+        case (.start, .winner): returnToReady(); callToPost(now: now); return   // straight on to the next race
+        case (.ready, .winner): returnToReady(); return
+        default: break
+        }
         guard phase == .ready, let due = room.startsAt, now >= due else { return }
         startRace()
     }
 
     /// With a rig on, numbers are only dealt at the off, so the Ready screen keeps them covered.
-    var numbersHidden: Bool { Rigging.isActive(settings.settings) }
+    var numbersHidden: Bool { Rigging.isActive(settings.settings) || room.fixedWinner != nil }
 
     func startRace() {
+        callToPost()   // a race started straight from the logo is called and sent off in one go
+        guard phase == .ready else { return }
         let current = settings.settings
         config.goatCount = lineup.count   // the field on the Ready screen is the field that runs
+        let fixed = room.fixedWinner      // staff fixed this one race from the staff page
         room.close(prize: current.prizeHeadline)   // picks are in, and the prize is fixed, before anything about this race is decided
-        guard Rigging.isActive(current) else {
+        guard Rigging.isActive(current) || fixed != nil else {
             var number: Int?
             #if DEBUG
             // `-raceWinner <number>` decides which number wins, for demos and recordings.
@@ -70,6 +106,10 @@ final class AppCoordinator {
         // character never tilts anybody's pick: every number still wins its fair share of races.
         var rng = SystemRandomNumberGenerator()
         lineup = Rigging.redeal(lineup, using: &rng)
+        if let fixed, let goat = lineup.firstIndex(where: { $0.name == fixed }) {
+            phase = .racing(Rigging.race(config: config, winner: goat, note: "fixed from the staff page: \(fixed)"))
+            return
+        }
         let winner = Rigging.chooseWinner(in: lineup, settings: current, using: &rng)
         phase = .racing(Rigging.race(config: config, winner: winner, note: Rigging.note(for: current)))
     }
@@ -77,8 +117,10 @@ final class AppCoordinator {
     /// Settings changed, on the TV or from a phone. If the cast did, and nobody is racing, draw a
     /// lineup from the new cast so the Ready screen shows it.
     func settingsChanged(from old: RaceSettings, to new: RaceSettings) {
-        if old.rules.raceEveryMinutes != new.rules.raceEveryMinutes { scheduleNextRace() }
-        guard phase == .ready, old.lineupInputs != new.lineupInputs || old.venue.tone != new.venue.tone
+        if old.rules.minutesToPost != new.rules.minutesToPost { scheduleNextRace() }
+        // Races now run themselves: no waiting on the logo for somebody to call one.
+        if phase == .idle, new.rules.raceEveryMinutes > 0 { callToPost() }
+        guard phase == .ready || phase == .idle, old.lineupInputs != new.lineupInputs || old.venue.tone != new.venue.tone
                 || old.rules.goats != new.rules.goats else { return }
         lineup = Goat.lineup(settings: new)
     }
@@ -91,10 +133,9 @@ final class AppCoordinator {
         phase = .winner(result)
     }
 
+    /// After the Winner screen: a new field, and on to the next race or back to the logo.
     func returnToReady() {
         lineup = Goat.lineup(avoiding: lineup, settings: settings.settings)
-        room.open(with: lineup)
-        phase = .ready
-        scheduleNextRace()
+        rest()
     }
 }

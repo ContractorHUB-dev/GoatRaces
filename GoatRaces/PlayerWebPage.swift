@@ -271,6 +271,11 @@ enum PlayerWebPage {
           isMine ? el('span', { className: 'tag', textContent: 'YOUR GOAT' }) : el('small', { textContent: goat.backers === 1 ? '1 pick' : goat.backers + ' picks' })
         ]);
       })));
+    } else if (state.phase === 'idle') {
+      stage.append(el('div', { className: 'panel' }, [
+        el('h2', { textContent: 'Next race soon' }),
+        el('p', { className: 'note', textContent: 'When you hear the call to the post, pick your goat right here.' })
+      ]));
     } else if (state.phase === 'racing') {
       stage.append(el('div', { className: 'panel' }, [
         el('h2', { textContent: 'They\'re off!' }),

@@ -45,18 +45,21 @@ On the Apple TV, open **Settings** and set:
 - **Screen Saver > Start After: Never** (on some versions it is under **General > Screen Saver**)
 - **General > Sleep After: Never**
 
-Otherwise the screen saver covers the start screen between races.
+Otherwise the screen saver covers the screen between races.
 
 ### First launch
 
 1. Open **Goat Races**. If the Apple TV asks to let the app use the local network, choose
    **Allow**. Phones cannot connect without it.
-2. You should see the start screen: a QR code, tonight's prize, the eight goats and a
-   **Start the Race** button.
+2. You should see the **logo screen**: your logo and "Goat Races". It stays up until you call a
+   race.
+3. Click the remote (or press **Call to the post** on the staff page, below). The bugle plays
+   and the **start screen** comes up: a QR code, tonight's prize, the goats, a clock counting
+   down to the race, and a **Start the Race** button.
 
 ### Connect your phone as the staff remote
 
-1. On the start screen, press **Play/Pause** on the Apple TV remote. This opens the **Back Office**.
+1. On the logo screen or the start screen, press **Play/Pause** on the Apple TV remote. This opens the **Back Office**.
 2. Choose **Change settings from a phone**. The TV shows a QR code, a web address ending in
    `/office`, and a six-digit **access code**.
 3. Scan that QR code with your phone's camera (your phone must be on the bar's Wi-Fi).
@@ -71,20 +74,21 @@ coupons. To sign every staff phone out, choose **New access code** on that same 
 
 Use two phones: one as staff (set up above) and one as a guest. About ten minutes.
 
-1. **Guest phone:** join the bar's Wi-Fi and scan the QR code on the TV's start screen. A web page
-   opens; there is nothing to install.
+1. **TV:** click the remote on the logo screen to call a race. The start screen comes up with
+   the QR code. **Guest phone:** join the bar's Wi-Fi and scan it. A web page opens; there is
+   nothing to install.
 2. Fill in the sign-up form with an email or mobile number and tick the box under it. Choose
    **Sign up and pick a goat**.
 3. Pick a goat. The TV's start screen should change from "Nobody's in yet" to "1 phone in for
    this race".
-4. **TV:** choose **Start the Race** with the remote. Note which goat you picked and watch it run.
+4. **TV:** wait for the clock to run out, or choose **Start the Race** with the remote to go now. Note which goat you picked and watch it run.
 5. If your goat loses, run another race until the guest phone wins. A winning phone shows a
    coupon with a six-character code.
 6. **Staff phone:** under **Coupons to redeem**, find the same code, tap **Redeem**, then tap
    again to confirm. The guest phone flips to **Redeemed**.
 7. **Staff phone:** under **Guest sign-ups**, check your test guest is on the list, then remove
    them with **Remove**.
-8. On the TV's winner screen, choose **Back to Ready**.
+8. On the TV's winner screen, choose **Back to Ready** (it also goes back by itself). The logo screen returns.
 
 If every step worked, you are ready. If not, see **Troubleshooting** at the end.
 
@@ -94,19 +98,39 @@ If every step worked, you are ready. If not, see **Troubleshooting** at the end.
 
 ### Before you open
 
-- [ ] Apple TV on, Goat Races open on the start screen.
+- [ ] Apple TV on, Goat Races open on the logo screen.
 - [ ] Your phone opens the staff page (it remembers the code).
 - [ ] **Prize** is right for tonight (staff page, **Prize**: tap one to switch, or type a new one).
 - [ ] Old test coupons redeemed, so the list is clean.
-- [ ] Scan the TV's QR code once with any phone to check the page loads.
+- [ ] Call one test race and scan the TV's QR code with any phone to check the page loads.
 
 ### Each race
 
-1. Tell the room a race is coming: "Scan the code on the TV and pick your goat."
-2. When enough people are in, choose **Start the Race** on the TV. Picks close at the start.
-3. The race runs for about 60 to 90 seconds and ends on the winner screen.
+Between races the TV shows the logo screen, with nothing to pick.
+
+1. **Call the race to the post:** press **Call to the post** on your phone (staff page, **Next
+   race**, the first card) or click the Apple TV remote. The bugle plays, the start screen comes
+   up with the QR code, and the caller welcomes the room and says how long there is to pick.
+2. **Guests pick.** A clock on the TV and on their phones counts down (two minutes unless you
+   change **Time to pick**). To go sooner, press **Start the race now** on your phone or choose
+   **Start the Race** on the TV. Picks close at the start.
+3. **The race:** the goats are in the gate, the caller picks one out, the bell rings and they are
+   off. It runs for about 60 to 90 seconds and ends on the winner screen.
 4. Winners' phones show a coupon. Losers are told to pick again next race.
-5. Choose **Back to Ready** for the next race.
+5. The winner screen goes back to the logo by itself. To go straight on, press **Call the next
+   race to the post** on your phone.
+
+**Setting up a race in ten seconds.** The **Next race** card at the top of the staff page has
+the things that change from race to race: how many goats, how long it runs, how long guests get to pick, the prize, whether
+the caller tells jokes (switch **Jokes and roasts in the call** off for a straight race call),
+whether the dice rolls are shown, and **Fix this race for**, which makes one goat win this race only.
+It also shows how many picks are in. You never need the Apple TV remote between races.
+
+- A fixed race covers the numbers on the TV and on phones until the start, so nobody (staff
+  included) can pick the fixed goat on purpose. The next race is straight again.
+- If you press the button and nothing happens, the Back Office is open on the TV. Close it
+  there and press again.
+- **Time to pick** set to **No clock** means the start screen waits until you start the race.
 
 A change you make during a race (prize, rules, names) takes effect from the **next** race.
 
@@ -141,7 +165,7 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
 | **Rig the goats** | Make a character more or less likely to win. See the note below. |
 | **The cast** | The characters the goats are named after, and their one-liners. Add, edit or delete. |
 | **Scenery** | The eight buildings the goats run past. Change the kind of building and what its sign says. |
-| **The show** | Heckling during the race, on or off. Whether the dice rolls are shown on the race screen. Who calls the race, the sound effects, and the volume. |
+| **The show** | Jokes and roasts during the race, on or off. Whether the dice rolls are shown on the race screen. Who calls the race, the sound effects, and the volume. |
 | **Picking goats** | **One pick per phone**, on or off. |
 | **This venue's profile** | Save all settings as a file, or load a saved one. |
 
@@ -156,8 +180,10 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
 - **Who gets the prize**: everyone who picked the winner, or a set number of phones drawn from
   them. If ten phones pick the winner and everyone wins, that is ten prizes. Choose the prize
   with that in mind.
-- **Races start**: when staff press Start, or on their own every few minutes with a countdown on
-  the start screen.
+- **Races start**: when staff call one (the logo screen waits in between), or on their own
+  every few minutes with no logo screen: the next race is called as soon as the last one ends.
+- **Once called, guests pick for**: how long the clock on the start screen runs before the race
+  starts itself. **No clock** leaves it to staff.
 
 ### The race caller and sound
 
@@ -171,8 +197,8 @@ on screen as a caption.
 - The ElevenLabs caller needs an API key from the owner's ElevenLabs account. It is typed once
   on the TV: Back Office > **The show** > **Race caller and sound**. Choose **Hear a sample** to
   check it. Without a key the race still has captions and sound effects.
-- **The voice** starts as "David - Sports Arena Announcer", which needs a paid ElevenLabs plan. On a free account another voice calls instead and this page says why. If the key or the credit runs out, the Apple TV's own voice takes over so a race is never silent.
-- **Before each race**, after the bugle, the caller welcomes the room, names the prize and picks out one goat to watch.
+- **The voice** starts as "Racecaller" when the ElevenLabs account has a voice with that name; otherwise as "David - Sports Arena Announcer", which needs a paid ElevenLabs plan. On a free account another voice calls instead and this page says why. If the key or the credit runs out, the Apple TV's own voice takes over so a race is never silent.
+- **When a race is called**, after the bugle, the caller welcomes the room, names the prize and says how long there is to pick. **In the gate**, just before the bell, the caller picks out one goat to watch.
 - **Energy** sets how fast and excited the call is: Lively, Hyped or Flat out. Whatever you pick, the call builds like a big race: it starts measured and gets quicker and louder with every line, shouting down the stretch, with one big call on the line that says how it was won. If the early part is too quiet for your room, turn the TV up rather than the Energy.
 - If the caller sounds slow, it is the voice. On the same page choose **Find an announcer
   voice**: press a voice once to hear it, press it again to use it. It is added to the

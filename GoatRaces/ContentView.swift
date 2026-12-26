@@ -11,14 +11,30 @@ struct ContentView: View {
         coordinator.settings.settings.rules.entry == .tickets ? nil : SettingsServer.shared.url
     }
 
+    /// The call to the post: the bugle, then the caller welcomes the room and says how long
+    /// there is to pick. Sounded when a race comes up on the start screen.
+    @MainActor
+    private func soundThePost() async {
+        let show = coordinator.settings.settings
+        let lines = show.call.hasCaller
+            ? RaceCallScript.post(goats: coordinator.lineup.count, venue: show.venue.name, prize: show.prizeHeadline,
+                                  furlongs: coordinator.config.furlongs, minutes: show.rules.minutesToPost, phones: joinURL != nil,
+                                  seed: UInt64.random(in: 0...UInt64.max))
+            : []
+        await RaceAudio.shared.callToPost(lines, settings: show.call)
+    }
+
     var body: some View {
         Group {
             switch coordinator.phase {
+            case .idle:
+                IdleView(onStart: { coordinator.callToPost() }, onSettings: { showSettings = true })
             case .ready:
                 ReadyView(goats: coordinator.lineup, numbersHidden: coordinator.numbersHidden,
                           joinURL: joinURL, wifiName: coordinator.settings.settings.wifiName,
                           room: coordinator.room, rules: coordinator.settings.settings.rules,
-                          onStart: coordinator.startRace, onSettings: { showSettings = true })
+                          onStart: coordinator.startRace, onSettings: { showSettings = true },
+                          onPost: { await soundThePost() })
             case .racing(let result):
                 switch coordinator.raceStyle {
                 case .scene3D:
@@ -49,7 +65,8 @@ struct ContentView: View {
             if !showSettings { coordinator.tick(now: now) }
         }
         .onChange(of: coordinator.phase) { _, phase in
-            if phase == .ready { RaceAudio.shared.stop() }   // the crowd does not follow you back to the start screen
+            // The crowd does not follow you back to the logo. (The start screen sounds its own call to the post.)
+            if phase == .idle { RaceAudio.shared.stop() }
         }
         .onChange(of: coordinator.settings.webEnabled) { _, _ in
             SettingsServer.shared.sync()
@@ -69,17 +86,22 @@ struct ContentView: View {
                 showSettings = true
             }
             // `-autoStartRace` skips the Ready screen so the race can be checked from the command line.
-            if ProcessInfo.processInfo.arguments.contains("-autoStartRace"), coordinator.phase == .ready {
-                coordinator.startRace()
+            if ProcessInfo.processInfo.arguments.contains("-autoStartRace") {
+                coordinator.callToPost()
+                if coordinator.phase == .ready { coordinator.startRace() }
             }
+            // `-callToPost` calls the race at launch, as a click on the logo screen would.
+            if ProcessInfo.processInfo.arguments.contains("-callToPost") { coordinator.callToPost() }
             // `-autoStartAfter <seconds>` leaves the Ready screen up that long first, so picks can be made.
             let delay = UserDefaults.standard.double(forKey: "autoStartAfter")
             if delay > 0 {
+                coordinator.callToPost()
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 if coordinator.phase == .ready { coordinator.startRace() }
             }
             // `-showWinner` jumps straight to the Winner screen of a freshly simulated race.
-            if ProcessInfo.processInfo.arguments.contains("-showWinner"), coordinator.phase == .ready {
+            if ProcessInfo.processInfo.arguments.contains("-showWinner") {
+                coordinator.callToPost()
                 coordinator.startRace()
                 if case .racing(let result) = coordinator.phase {
                     coordinator.raceFinishedAnimating(result: result)

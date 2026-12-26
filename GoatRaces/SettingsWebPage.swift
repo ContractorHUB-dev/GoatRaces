@@ -52,6 +52,8 @@ enum SettingsWebPage {
   input[type=file] { display:none; }
   .logo { width:84px; height:84px; object-fit:contain; background:#fff; border-radius:10px; }
   .pair { display:flex; gap:10px; align-items:center; }
+  button.go { display:block; width:100%; margin-top:14px; min-height:60px; font-size:20px; font-weight:800; }
+  button.go:disabled { background:#2a2a30; color:var(--dim); border:1px solid var(--line); }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -68,6 +70,17 @@ enum SettingsWebPage {
 </div>
 
 <main id="app" hidden>
+  <section>
+    <h2>Next race</h2>
+    <p class="note" id="raceNow">Checking the TV…</p>
+    <div id="raceSetup"></div>
+    <div class="row"><span>Jokes and roasts in the call</span><input type="checkbox" id="raceJokes"></div>
+    <div class="row"><span>Show the dice rolls</span><input type="checkbox" id="raceDice"></div>
+    <div id="raceFix"></div>
+    <p class="note" id="raceFixNote"></p>
+    <button class="go" id="raceGo" disabled>Start the race</button>
+    <p class="note" id="raceSaid"></p>
+  </section>
   <section>
     <h2>Coupons to redeem</h2>
     <p class="note">Match the code on the guest's phone, then redeem it here. Their phone flips to Redeemed, so a screenshot can't be used twice.</p>
@@ -135,7 +148,7 @@ enum SettingsWebPage {
   </section>
   <section>
     <h2>The show</h2>
-    <div class="row"><label for="heckling">Heckling during the race</label><input id="heckling" type="checkbox"></div>
+    <div class="row"><label for="heckling">Jokes and roasts during the race</label><input id="heckling" type="checkbox"></div>
     <div class="row"><label for="showDice">Show the dice rolls</label><input id="showDice" type="checkbox"></div>
     <p class="note">Every race is decided by a die with a side for each goat: each roll moves that number's goat one furlong. Turn this on to show each roll on the race screen.</p>
     <div id="callerBox"></div>
@@ -179,7 +192,7 @@ enum SettingsWebPage {
     code = decodeURIComponent(location.hash.slice(1));
     history.replaceState(null, '', location.pathname);
   }
-  var settings = null, catalog = null, timer = null, open = {}, openNewest = false;
+  var settings = null, catalog = null, timer = null, saving = 0, served = '', open = {}, openNewest = false;
 
   function el(tag, props, children) {
     var node = document.createElement(tag);
@@ -207,6 +220,7 @@ enum SettingsWebPage {
     });
   }
   function take(data) {
+    served = JSON.stringify(data.settings);   // as the TV has them, before anything is changed here
     settings = data.settings; catalog = data.catalog;
     if (openNewest && settings.cast.length) { open['c:' + settings.cast[settings.cast.length - 1].id] = true; }
     openNewest = false;
@@ -224,11 +238,27 @@ enum SettingsWebPage {
   function save() {
     status('Saving…');
     clearTimeout(timer);
+    saving += 1;
+    var mine = saving;
     timer = setTimeout(function () {
       call('PUT', settings).then(function (data) { take(data); status('Saved ✓'); })
-        .catch(function (error) { if (error.message !== 'code') { status(error.message === 'Failed to fetch' ? "Can't reach the TV" : error.message, true); } });
+        .catch(function (error) { if (error.message !== 'code') { status(error.message === 'Failed to fetch' ? "Can't reach the TV" : error.message, true); } })
+        .then(function () { if (saving === mine) { saving = 0; } });
     }, 200);
   }
+  // Settings changed on the TV, or on another phone, show up here too. Otherwise this page
+  // would show the old ones, and its next save would put them back.
+  function refresh() {
+    var at = document.activeElement, busy = at && /^(INPUT|SELECT|TEXTAREA)$/.test(at.tagName) && at.type !== 'checkbox';
+    if ($('app').hidden || saving || busy || !settings) { return; }
+    var had = served;
+    call('GET').then(function (data) {
+      // Only if the TV's settings are not the ones last seen here, and nothing was saved here meanwhile.
+      if (saving || served !== had || JSON.stringify(data.settings) === had) { return; }
+      take(data); status('Updated from the TV');
+    }).catch(function () {});
+  }
+  setInterval(refresh, 5000);
 
   function everyone() { return settings.cast.concat([settings.randoms]); }
 
@@ -358,6 +388,20 @@ enum SettingsWebPage {
 
     // Venue
     var venue = settings.venue, rules = settings.rules;
+
+    // Next race: the handful of things that change from one race to the next.
+    var prizeNow = catalog.prizes.filter(function (prize) { return prize.toLowerCase() === catalog.prize.toLowerCase(); })[0] || catalog.prize;
+    $('raceSetup').replaceChildren(
+      choose('Goats', catalog.fields, rules.goats || 8, function (value) { rules.goats = Number(value); save(); }),
+      choose('Length', catalog.lengths, rules.raceSeconds || 0, function (value) { rules.raceSeconds = Number(value); save(); }),
+      choose('Time to pick', rules.raceEveryMinutes > 0 ? [{ id: rules.pickMinutes, name: 'Races run every ' + rules.raceEveryMinutes + ' minutes' }] : catalog.pickTimes,
+        rules.pickMinutes, function (value) { rules.pickMinutes = Number(value); save(); }),
+      choose('Prize', catalog.prizes.map(function (prize) { return { id: prize, name: prize }; }), prizeNow, function (value) {
+        settings.prize = value.toLowerCase() === catalog.defaultPrize.toLowerCase() ? '' : value; save();
+      }));
+    $('raceDice').checked = settings.showDice === true;
+    $('raceJokes').checked = settings.heckling !== false;
+    raceShown = ''; loadRace();
     $('title').textContent = venue.event;
     [['vName', 'name', 'name'], ['vTagline', 'tagline', 'tagline'], ['vEvent', 'event', 'event']].forEach(function (field) {
       var input = $(field[0]);
@@ -389,6 +433,9 @@ enum SettingsWebPage {
     box.append(choose('Goats in a race', catalog.fields, rules.goats || 8, function (value) { rules.goats = Number(value); save(); }));
     box.append(choose('A race lasts', catalog.lengths, rules.raceSeconds || 0, function (value) { rules.raceSeconds = Number(value); save(); }));
     box.append(choose('Races start', catalog.schedules, rules.raceEveryMinutes, function (value) { rules.raceEveryMinutes = Number(value); save(); }));
+    if (!(rules.raceEveryMinutes > 0)) {
+      box.append(choose('Once called, guests pick for', catalog.pickTimes, rules.pickMinutes, function (value) { rules.pickMinutes = Number(value); save(); }));
+    }
     $('entryCodeBox').hidden = rules.entry !== 'code';
     if (document.activeElement !== $('entryCode')) { $('entryCode').value = rules.entryCode || ''; }
 
@@ -518,6 +565,80 @@ enum SettingsWebPage {
     return fetch(path, { method: method, headers: { 'X-Access-Code': code, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
       .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); });
   }
+  // The race on the TV: what it is doing, who is in it, and the buttons that drive it.
+  var raceShown = '', race = null, pressed = 0, pressedIn = '';
+  function tellRace(action, goat) {
+    var body = { action: action };
+    if (action === 'fix') { body.goat = goat; }
+    $('raceSaid').textContent = '';
+    return staff('POST', '/api/race', body).then(function (result) {
+      if (!result.ok) { $('raceSaid').textContent = result.data.error || 'The TV said no.'; pressed = 0; }
+      else if (result.data.phase !== 'racing') { $('raceSaid').textContent = ''; }
+      raceShown = ''; loadRace();
+    }).catch(function () { $('raceSaid').textContent = "Can't reach the TV."; pressed = 0; });
+  }
+  function showRace(data) {
+    race = data;
+    var picks = data.picks === 1 ? '1 pick in' : data.picks + ' picks in';
+    var go = $('raceGo');
+    go.onclick = null;
+    var press = function () { pressed = Date.now(); pressedIn = data.phase; tellRace('start'); };
+    // Pressed a while ago and the TV is where it was: it is not listening.
+    if (pressed && pressedIn === data.phase && !data.asked && Date.now() - pressed > 7000) {
+      $('raceSaid').textContent = "The TV didn't do it. If the Back Office is open on the TV, close it and press again.";
+      pressed = 0;
+    } else if (pressed && pressedIn !== data.phase) { pressed = 0; }
+    if (data.phase === 'idle') {
+      $('raceNow').textContent = 'The TV is showing the logo. Call the race to the post to put the code up and open the picking.';
+      go.textContent = data.asked === 'start' ? 'Calling…' : 'Call to the post';
+      go.disabled = data.asked === 'start';
+      go.onclick = press;
+    } else if (data.phase === 'open') {
+      var left = data.startsIn == null ? '' : ' The race starts in ' + Math.floor(data.startsIn / 60) + ':' + ('0' + (data.startsIn % 60)).slice(-2) + '.';
+      $('raceNow').textContent = 'Guests are picking, ' + picks + '.' + (left || ' It starts when you say.');
+      go.textContent = data.asked === 'start' ? 'Starting…' : (data.startsIn == null ? 'Start the race' : 'Start the race now');
+      go.disabled = data.asked === 'start';
+      go.onclick = press;
+    } else if (data.phase === 'racing') {
+      $('raceNow').textContent = 'They are running, ' + picks + '.';
+      $('raceSaid').textContent = '';
+      go.textContent = 'Race in progress'; go.disabled = true;
+    } else {
+      $('raceNow').textContent = 'Winner: ' + (data.winner || 'on the TV') + '.';
+      go.textContent = data.asked ? 'Calling…' : 'Call the next race to the post';
+      go.disabled = !!data.asked;
+      go.onclick = press;
+    }
+    var fix = $('raceFix'); fix.replaceChildren();
+    var note = '';
+    if (data.phase === 'open' || data.phase === 'idle') {
+      var nobody = data.standingRig ? 'Nobody: the odds under "Rig the goats" apply' : 'Nobody: leave it to the dice';
+      var options = [{ id: '', name: nobody }].concat(data.goats.map(function (goat) {
+        return { id: goat.name, name: goat.name + (goat.who && goat.who !== goat.name ? ' (' + goat.who + ')' : '') };
+      }));
+      fix.append(choose('Fix this race for', options, data.fixed || '', function (value) { tellRace('fix', value || null); }));
+      note = data.fixed
+        ? data.fixed + ' wins this race, and only this race. Numbers are covered on the TV and on phones until the off, so nobody can pick the fixed goat on purpose.'
+        : 'For this race only. Odds that stand from race to race are under "Rig the goats" below.';
+    }
+    $('raceFixNote').textContent = note;
+  }
+  function loadRace() {
+    if ($('app').hidden) { return; }
+    staff('GET', '/api/race').then(function (result) {
+      if (!result.ok) { return; }
+      var text = JSON.stringify(result.data) + (pressed ? Date.now() : '');
+      if (text === raceShown) { return; }
+      // Leave the list alone while a thumb is on it.
+      if (document.activeElement && $('raceFix').contains(document.activeElement) && race && race.phase === result.data.phase) { return; }
+      raceShown = text;
+      showRace(result.data);
+    }).catch(function () {});
+  }
+  setInterval(loadRace, 2000);
+  $('raceDice').onchange = function () { settings.showDice = $('raceDice').checked; save(); };
+  $('raceJokes').onchange = function () { settings.heckling = $('raceJokes').checked; save(); };
+
   var couponsShown = '';
   function loadCoupons() {
     if ($('app').hidden) { return; }

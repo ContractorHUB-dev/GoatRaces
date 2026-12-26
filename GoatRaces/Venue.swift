@@ -207,6 +207,8 @@ struct HouseRules: Codable, Equatable {
     static let prizeChoices = [0, 1, 2, 3, 5, 10]
     static let couponHourChoices = [12, 24, 168, 720]
     static let scheduleChoices = [0, 2, 3, 5, 10, 15, 30]
+    /// Minutes between the call to the post and the off. 0: no clock, staff start it.
+    static let pickChoices = [0, 1, 2, 3, 5, 10]
     static let lengthChoices = [30, 45, 0, 120, 180]
     /// How many goats a race can have. The die has a side for each.
     static let goatChoices = Array(4...12)
@@ -239,6 +241,9 @@ struct HouseRules: Codable, Equatable {
     var couponHours = 720
     /// 0: staff start each race. Otherwise the Ready screen counts down and starts it.
     var raceEveryMinutes = 0
+    /// When staff call a race to the post, how many minutes guests get to pick before it starts
+    /// by itself. 0: it waits for staff to start it.
+    var pickMinutes = 2
     /// About how long a race runs on screen, in seconds. 0: the standard 60 to 90, by how the dice
     /// fell. The dice decide the race either way; this only sets how fast it is shown.
     var raceSeconds = 0
@@ -254,6 +259,7 @@ struct HouseRules: Codable, Equatable {
         prizesPerRace = try c.decodeIfPresent(Int.self, forKey: .prizesPerRace) ?? 0
         couponHours = try c.decodeIfPresent(Int.self, forKey: .couponHours) ?? 720
         raceEveryMinutes = try c.decodeIfPresent(Int.self, forKey: .raceEveryMinutes) ?? 0
+        pickMinutes = try c.decodeIfPresent(Int.self, forKey: .pickMinutes) ?? 2
         raceSeconds = try c.decodeIfPresent(Int.self, forKey: .raceSeconds) ?? 0
         goats = try c.decodeIfPresent(Int.self, forKey: .goats) ?? HouseRules.standardGoats
         signup = try c.decodeIfPresent(Signup.self, forKey: .signup) ?? .required
@@ -270,6 +276,7 @@ struct HouseRules: Codable, Equatable {
         clean.prizesPerRace = min(max(prizesPerRace, 0), 50)
         clean.couponHours = min(max(couponHours, 1), 24 * 90)
         clean.raceEveryMinutes = min(max(raceEveryMinutes, 0), 120)
+        clean.pickMinutes = min(max(pickMinutes, 0), 30)
         clean.raceSeconds = raceSeconds <= 0 ? 0 : min(max(raceSeconds, RaceTimeline.shortest), RaceTimeline.longest)
         clean.goats = min(max(goats, Self.goatChoices[0]), Self.goatChoices[Self.goatChoices.count - 1])
         return clean
@@ -311,8 +318,16 @@ struct HouseRules: Codable, Equatable {
     }
 
     static func scheduleLabel(_ minutes: Int) -> String {
-        minutes == 0 ? "When staff press Start" : "Every \(minutes) minutes, on its own"
+        minutes == 0 ? "When staff call one" : "Every \(minutes) minutes, on its own"
     }
+
+    static func pickLabel(_ minutes: Int) -> String {
+        minutes == 0 ? "No clock: staff start it" : minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+
+    /// How long guests have to pick once a race is called: the schedule's gap when races run
+    /// themselves, the picking time otherwise. 0: until staff start it.
+    var minutesToPost: Int { raceEveryMinutes > 0 ? raceEveryMinutes : pickMinutes }
 }
 
 /// The venue's logo as an image, whichever kind it is, and where an uploaded one is kept.

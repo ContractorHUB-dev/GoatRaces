@@ -18,6 +18,9 @@ import UIKit
 //   PATCH /api/settings           change only the top-level keys in the JSON body
 //   GET   /api/coupons            coupons still to be redeemed
 //   POST  /api/coupons/redeem     { "code": "K7WQ2M" }
+//   GET   /api/race               the race on the TV now: where it is, who is running, how many picks
+//   POST  /api/race               { "action": "start" | "ready" } or { "action": "fix", "goat": "Name" | null }
+//                                 start: calls the race to the post; once it is called, sends them off now
 //
 // It is plain HTTP on the local network: fine for goat names, not for anything that matters.
 
@@ -215,6 +218,13 @@ final class SettingsAPI {
             if let refusal = refuse(request, from: client, now: now) { return refusal }
             guard request.method == "POST" else { return .error(405, "Use POST.") }
             return redeem(request, now: now)
+        case "/api/race":
+            if let refusal = refuse(request, from: client, now: now) { return refusal }
+            switch request.method {
+            case "GET": return .json(StaffRace(room, settings: store.settings, now: now))
+            case "POST": return race(request, now: now)
+            default: return .error(405, "Use GET or POST.")
+            }
         case "/api/settings":
             if let refusal = refuse(request, from: client, now: now) { return refusal }
             switch request.method {
@@ -287,7 +297,7 @@ final class SettingsAPI {
         let settings = store.settings
         let rules = settings.rules
         // With a rig on, numbers are dealt at the off, so until then a number has no goat.
-        let hidden = room.phase == .open && Rigging.isActive(settings)
+        let hidden = (room.phase == .open || room.phase == .idle) && (Rigging.isActive(settings) || room.fixedWinner != nil)
         // A venue on paper tickets has nothing to pick here; old coupons are still shown.
         let playing = rules.entry != .tickets
         var view = GameView(
@@ -313,6 +323,7 @@ final class SettingsAPI {
             view.privacyLink = settings.venue.privacyLink.isEmpty ? nil : settings.venue.privacyLink
         }
         switch room.phase {
+        case .idle: view.phase = "idle"
         case .open:
             view.startsIn = room.startsAt.map { max(0, Int($0.timeIntervalSince(now).rounded(.up))) }
         case .racing: view.phase = "racing"
@@ -449,6 +460,57 @@ final class SettingsAPI {
     }
 
     /// A coupon as staff see it: everything but whose phone it is on.
+    /// Staff start the race, bring the start screen back, or fix the next race, from a phone.
+    private func race(_ request: HTTPRequest, now: Date) -> HTTPResponse {
+        struct Body: Decodable { let action: String; let goat: String? }
+        guard let body = try? JSONDecoder().decode(Body.self, from: request.body) else { return .error(400, "Send an action.") }
+        switch body.action {
+        case "start":
+            guard room.ask(.start, now: now) else { return .error(409, "A race is running.") }
+        case "ready":
+            guard room.ask(.ready, now: now) else { return .error(409, "The TV is not on the Winner screen.") }
+        case "fix":
+            guard room.fix(winner: body.goat) else { return .error(409, "That goat is not in the race on the TV.") }
+        default:
+            return .error(400, "The action is start, ready or fix.")
+        }
+        return .json(StaffRace(room, settings: store.settings, now: now))
+    }
+
+    /// The race on the TV, as staff see it. Unlike a guest's view it says which goat is fixed.
+    private struct StaffRace: Encodable {
+        struct Runner: Encodable { let number: Int?, name: String, who: String }
+        let phase: String, round: Int, picks: Int
+        let goats: [Runner]
+        let numbersHidden: Bool
+        let fixed: String?
+        let standingRig: Bool
+        let winner: String?
+        let asked: String?
+        /// Seconds until the race goes off by the clock, while guests are picking.
+        let startsIn: Int?
+
+        init(_ room: PickRoom, settings: RaceSettings, now: Date) {
+            round = room.round
+            picks = room.picks.count
+            standingRig = Rigging.isActive(settings)
+            let hidden = (room.phase == .open || room.phase == .idle) && (standingRig || room.fixedWinner != nil)
+            numbersHidden = hidden
+            startsIn = room.phase == .open ? room.startsAt.map { max(0, Int($0.timeIntervalSince(now).rounded(.up))) } : nil
+            goats = room.goats.map { Runner(number: hidden ? nil : $0.number, name: $0.name, who: $0.character.name) }
+            fixed = room.fixedWinner
+            asked = room.waiting(now: now).map { $0 == .start ? "start" : "ready" }
+            switch room.phase {
+            case .idle: phase = "idle"; winner = nil
+            case .open: phase = "open"; winner = nil
+            case .racing: phase = "racing"; winner = nil
+            case .finished(let number):
+                phase = "finished"
+                winner = room.goats.first { $0.number == number }.map { "#\($0.number) \($0.name)" }
+            }
+        }
+    }
+
     private struct StaffCoupon: Encodable {
         let code: String, prize: String, goatNumber: Int, goatName: String, issuedAt: Double, expiresAt: Double?
 
@@ -496,6 +558,7 @@ final class SettingsAPI {
         let prizeCounts: [Number]
         let couponHours: [Number]
         let schedules: [Number]
+        let pickTimes: [Number]
         let spots: [SpotView]
         let lengths: [Number]
         let fields: [Number]
@@ -527,6 +590,7 @@ final class SettingsAPI {
                 prizeCounts: HouseRules.prizeChoices.map { Number(id: $0, name: HouseRules.prizeLabel($0)) },
                 couponHours: HouseRules.couponHourChoices.map { Number(id: $0, name: HouseRules.couponLabel($0)) },
                 schedules: HouseRules.scheduleChoices.map { Number(id: $0, name: HouseRules.scheduleLabel($0)) },
+                pickTimes: HouseRules.pickChoices.map { Number(id: $0, name: HouseRules.pickLabel($0)) },
                 spots: Scenery.spots.map { spot in
                     let kind = Scenery.kind(at: spot, in: settings)
                     let standing = kind.map { Scenery.standingLettering(for: $0, at: spot, in: settings) }

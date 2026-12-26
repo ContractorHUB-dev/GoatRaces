@@ -30,7 +30,8 @@ final class PickRoom {
     static let shared = PickRoom(file: PickRoom.couponFile)
 
     enum Phase: Equatable {
-        case open                     // Ready screen: picks welcome
+        case idle                     // nothing called yet: the TV shows the logo, and there is nothing to pick
+        case open                     // called to the post: picks welcome
         case racing                   // picks closed; nobody is told the result yet
         case finished(winner: Int)    // Winner screen
     }
@@ -63,6 +64,14 @@ final class PickRoom {
     private(set) var lastDrawn: Set<String> = []
     /// When the next race starts on its own, if the house rules run races on a schedule.
     var startsAt: Date?
+    /// A goat (by name) that staff have fixed to win the race on the Ready screen: this race only.
+    private(set) var fixedWinner: String?
+    /// Something staff asked for from a phone, and when. The app acts on it within a second or
+    /// two; one it could not act on in that time (the Back Office is open on the TV) lapses.
+    enum Remote: Equatable { case start, ready }
+    private(set) var asked: (what: Remote, at: Date)?
+    static let askLapses = 6.0
+
     /// What the race now running (or just finished) is for. Fixed at the off, so changing the
     /// prize in the Back Office during a race counts from the next one. Nil on the Ready screen.
     private(set) var prize: String?
@@ -85,10 +94,24 @@ final class PickRoom {
 
     // MARK: The race, as the app drives it
 
-    /// A new race is on the Ready screen: everybody picks again.
+    /// No race is called: the TV shows the logo until staff call one. `goats` are who will run
+    /// in it, so staff can see the field (and fix it) before they do.
+    func rest(with goats: [Goat]) {
+        phase = .idle
+        fixedWinner = nil
+        asked = nil
+        startsAt = nil
+        prize = nil
+        self.goats = goats
+    }
+
+    /// A race is called to the post: everybody picks again.
     func open(with goats: [Goat]) {
+        let fixed = phase == .idle ? fixedWinner : nil   // a fix made before the call still stands
         round += 1
         phase = .open
+        fixedWinner = fixed.flatMap { name in goats.contains { $0.name == name } ? name : nil }
+        asked = nil
         prize = nil
         picks = [:]
         addresses = [:]
@@ -98,13 +121,51 @@ final class PickRoom {
     /// The lineup changed (new names, or numbers dealt at the off). Picks stay on their numbers.
     func show(_ goats: [Goat]) {
         self.goats = goats
+        // A fix is on a goat by name: if that goat is no longer in the field, there is no fix.
+        if let fixedWinner, phase == .open || phase == .idle, !goats.contains(where: { $0.name == fixedWinner }) { self.fixedWinner = nil }
         // A smaller field than the one somebody picked from: a pick on a number that is gone is no pick.
         if picks.values.contains(where: { $0 > goats.count }) { picks = picks.filter { $0.value <= goats.count } }
+    }
+
+    /// Staff fix the next race for a goat in the lineup, or (nil) leave it to the dice again.
+    /// False if there is no such goat or the race has already started.
+    @discardableResult
+    func fix(winner name: String?) -> Bool {
+        guard phase == .open || phase == .idle else { return false }
+        guard let name else { fixedWinner = nil; return true }
+        guard goats.contains(where: { $0.name == name }) else { return false }
+        fixedWinner = name
+        return true
+    }
+
+    /// Staff ask, from a phone, for the race to start or for the start screen to come back.
+    /// False if that makes no sense right now.
+    @discardableResult
+    func ask(_ what: Remote, now: Date = Date()) -> Bool {
+        switch (what, phase) {
+        // Start: call the race to the post, or (once it is called) send them off now.
+        case (.start, .idle), (.start, .open), (.start, .finished), (.ready, .finished): asked = (what, now); return true
+        default: return false
+        }
+    }
+
+    /// What staff asked for and the app has not done yet, if it was asked recently enough to still happen.
+    func waiting(now: Date = Date()) -> Remote? {
+        guard let asked, now.timeIntervalSince(asked.at) <= Self.askLapses else { return nil }
+        return asked.what
+    }
+
+    /// What staff asked for, once: nil if nothing, or if it was asked too long ago to be meant still.
+    func takeAsk(now: Date = Date()) -> Remote? {
+        guard let asked else { return nil }
+        self.asked = nil
+        return now.timeIntervalSince(asked.at) <= Self.askLapses ? asked.what : nil
     }
 
     /// The race has started: no more picks, and what it is for no longer changes.
     func close(prize: String? = nil) {
         startsAt = nil
+        fixedWinner = nil
         guard phase == .open else { return }
         phase = .racing
         self.prize = prize

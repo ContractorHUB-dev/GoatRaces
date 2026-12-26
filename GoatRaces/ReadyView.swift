@@ -13,6 +13,8 @@ struct ReadyView: View {
     let onStart: () -> Void
     /// Play/Pause on the remote opens the Back Office.
     var onSettings: () -> Void = {}
+    /// The call to the post, sounded once each time a race comes up on this screen.
+    var onPost: (() async -> Void)? = nil
     @State private var pulse = false
 
     var body: some View {
@@ -48,6 +50,7 @@ struct ReadyView: View {
         }
         .onAppear { pulse = true }
         .onPlayPauseCommand(perform: onSettings)
+        .task(id: room?.round) { await onPost?() }
     }
 
     private var header: some View {
@@ -142,12 +145,12 @@ struct ReadyView: View {
         .frame(maxWidth: compact ? 640 : .infinity)
     }
 
-    /// When races run on a schedule: how long until this one goes.
+    /// When the race goes off by the clock: how long guests have left to pick.
     @ViewBuilder private var countdown: some View {
         if let due = room?.startsAt {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let left = max(0, Int(due.timeIntervalSince(context.date).rounded(.up)))
-                Text("Next race in \(left / 60):\(String(format: "%02d", left % 60))")
+                Text("Race starts in \(left / 60):\(String(format: "%02d", left % 60))")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Theme.accentSoft)

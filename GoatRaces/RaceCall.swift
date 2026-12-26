@@ -52,7 +52,7 @@ struct RaceCallSettings: Codable, Equatable {
         /// How much faster a recorded line is played than it was recorded, at the same pitch.
         func playback(_ excitement: Double) -> Float { min(Float(Double(playback) * Self.quickening(excitement)), 1.5) }
         /// The caller starts well under full volume, so there is a long way to go.
-        func loudness(_ excitement: Double) -> Float { Float(0.55 + 0.45 * min(max(excitement, 0), 1)) }
+        func loudness(_ excitement: Double) -> Float { Float(0.5 + 0.5 * pow(min(max(excitement, 0), 1), 1.6)) }
         /// Whether a line is shouted: the stretch and the finish, and at Lively only the finish.
         func shouts(_ drama: RaceCallLine.Drama) -> Bool {
             drama == .climax || (drama == .driving && self != .lively)
@@ -205,6 +205,126 @@ enum RaceCallScript {
         return all
     }
 
+    /// When a race reaches its half and its stretch, and how far the call has built at any moment.
+    struct Build {
+        let duration: Double
+        let half: Double
+        let stretch: Double
+        /// From here the caller is flat out.
+        let drive: Double
+
+        init(timeline: RaceTimeline) {
+            let duration = timeline.duration
+            // By how much of the course is run, not by the clock.
+            func time(atProgress wanted: Double) -> Double {
+                var low = 0.0, high = duration
+                for _ in 0..<24 {
+                    let mid = (low + high) / 2
+                    if timeline.progress(at: mid) < wanted { low = mid } else { high = mid }
+                }
+                return high
+            }
+            self.duration = duration
+            half = time(atProgress: 0.5)
+            stretch = min(time(atProgress: 0.76), duration - 9)
+            drive = stretch > half + 4 ? stretch : time(atProgress: 0.76)
+        }
+
+        func drama(at time: Double) -> RaceCallLine.Drama {
+            time >= drive - 0.01 ? .driving : time >= half - 0.01 ? .building : .settled
+        }
+
+        /// One long climb: gentle to halfway, steeper to the top of the stretch, and steepest of
+        /// all from there to the line.
+        func heat(at time: Double) -> Double {
+            if time <= half { return 0.3 * max(time, 0) / max(half, 1) }
+            if time <= drive { return 0.3 + 0.3 * (time - half) / max(drive - half, 1) }
+            return min(0.6 + 0.4 * (time - drive) / max(duration - drive, 1), 1)
+        }
+    }
+
+    /// Short lines the caller throws in wherever there would be silence, so that the call never
+    /// stops: a few for the early running, more from halfway, and most down the stretch. Each says something that is true for as
+    /// long as it is offered: who is in front, who is with them, or just the roar of it.
+    /// The last part of the stretch has its own, hotter set.
+    static func spares(timeline: RaceTimeline, goats: [Goat], pace: Double = 1) -> [RaceCallSpare] {
+        guard goats.count == timeline.goatCount, goats.count >= 2, timeline.duration > 6 else { return [] }
+        let build = Build(timeline: timeline)
+        let orders = orders(timeline: timeline)
+        let duration = timeline.duration
+        let goatLength = 2.0
+        let wire = build.drive + (duration - build.drive) * 0.5
+        func name(_ goat: Int) -> String { goats[goat].name }
+        func front(_ time: Double) -> (first: Int, second: Int, gap: Double) {
+            let now = orders[min(max(Int(time / step), 0), orders.count - 1)]
+            let distances = timeline.distances(at: time)
+            return (now[0], now[1], (distances[now[0]] - distances[now[1]]) / goatLength)
+        }
+        func lines(at time: Double) -> [(goat: Int, text: String)] {
+            let (first, second, gap) = front(time)
+            let close = gap < 1.0
+            if time >= wire {
+                var all = [(first, "\(name(first))! \(name(second))!"), (first, "It's \(name(first)) and \(name(second))!"),
+                           (first, "Down to the wire!"), (first, "What a finish!"), (first, "To the wire!"), (first, "Here they come!")]
+                if close { all += [(second, "\(name(second)) is right there!"), (first, "Neck and neck!"), (first, "Oh, this is tight!")] }
+                if gap > 2 { all += [(first, "\(name(first)) is clear!")] }
+                return all
+            }
+            if time >= build.drive {
+                var all = [(first, "It's \(name(first))!"), (first, "\(name(first)) and \(name(second))!"),
+                           (first, "What a stretch drive!"), (first, "They're all out!"), (first, "Listen to that crowd!")]
+                // Only if the second goat really is closing.
+                if close, front(min(time + 1.5, duration)).gap < gap - 0.15 { all += [(second, "Here comes \(name(second))!")] }
+                return all
+            }
+            if time >= build.half {
+                var all = [(first, "\(name(first)) leads!"), (first, "What a race!"), (first, "They're flying now!"), (first, "Here we go!")]
+                if close { all += [(first, "It's wide open!"), (first, "Anybody's race!")] }
+                return all
+            }
+            // Early on there is rarely a silence to fill; when a line has had to be dropped, there is.
+            return [(first, "\(name(first)) shows the way!"), (first, "They're rolling now!"), (first, "A long way to go!")]
+        }
+
+        // A line is offered for as long as it stays true, sampled twice a second.
+        var open: [String: (goat: Int, from: Double, until: Double)] = [:]
+        var ranges: [(goat: Int, text: String, from: Double, until: Double)] = []
+        var time = min(8.0, build.half)   // once the field has sorted itself out
+        let end = duration - 0.6
+        while time < end {
+            let now = lines(at: time)
+            for (text, range) in open where !now.contains(where: { $0.text == text }) {
+                ranges.append((range.goat, text, range.from, range.until))
+                open[text] = nil
+            }
+            for line in now {
+                open[line.text] = (line.goat, open[line.text]?.from ?? time, min(time + 0.5, end))
+            }
+            time += 0.5
+        }
+        for (text, range) in open { ranges.append((range.goat, text, range.from, range.until)) }
+        ranges.sort { ($0.from, $0.text) < ($1.from, $1.text) }
+        return ranges.enumerated().map { index, range in
+            let middle = (range.from + range.until) / 2
+            let line = RaceCallLine(id: 10_000 + index, time: range.from, kind: .filler, goat: range.goat, text: range.text,
+                                    seconds: seconds(toSay: range.text, pace: pace * RaceCallSettings.Energy.quickening(build.heat(at: middle))),
+                                    drama: build.drama(at: middle), excitement: build.heat(at: middle))
+            return RaceCallSpare(line: line, until: range.until)
+        }
+    }
+
+    /// The spare to say at `elapsed`, if one fits: it has to be true now, be recorded (`ready`),
+    /// be over by `deadline`, and not have been said in the last few seconds. The one said
+    /// longest ago goes first, and of those the one that fills the most of the gap.
+    static func spare(among spares: [RaceCallSpare], at elapsed: Double, deadline: Double, lengths: [String: Double] = [:],
+                      lastSaid: [String: Double] = [:], ready: (String) -> Bool = { _ in true }) -> RaceCallSpare? {
+        func length(_ spare: RaceCallSpare) -> Double { lengths[spare.line.text] ?? spare.line.seconds }
+        func said(_ spare: RaceCallSpare) -> Double { lastSaid[spare.line.text] ?? -.infinity }
+        return spares
+            .filter { $0.line.time <= elapsed && elapsed <= $0.until && elapsed + length($0) <= deadline && elapsed - said($0) >= 6 && ready($0.line.text) }
+            .min { (said($0), -length($0)) < (said($1), -length($1)) }
+    }
+
     static func plan(timeline: RaceTimeline, goats: [Goat], winner: Int, heckling: Bool, seed: UInt64, pace: Double = 1) -> [RaceCallLine] {
         guard goats.count == timeline.goatCount, goats.indices.contains(winner), timeline.duration > 6 else { return [] }
         var rng = SeededRNG(seed: seed ^ 0xCA11_0F7E_60A7)
@@ -233,26 +353,19 @@ enum RaceCallScript {
             }
             return high
         }
-        let half = time(atProgress: 0.5)
-        let stretch = min(time(atProgress: 0.76), duration - 9)
-        let drive = stretch > half + 4 ? stretch : time(atProgress: 0.76)
-        func drama(at time: Double) -> RaceCallLine.Drama {
-            time >= drive - 0.01 ? .driving : time >= half - 0.01 ? .building : .settled
-        }
-
-        // The build is one long climb: gentle to halfway, steeper to the top of the stretch, and
-        // steepest of all from there to the line.
-        func heat(at time: Double) -> Double {
-            if time <= half { return 0.3 * max(time, 0) / max(half, 1) }
-            if time <= drive { return 0.3 + 0.3 * (time - half) / max(drive - half, 1) }
-            return min(0.6 + 0.4 * (time - drive) / max(duration - drive, 1), 1)
-        }
+        let build = Build(timeline: timeline)
+        let half = build.half
+        let stretch = build.stretch
+        let drive = build.drive
+        func drama(at time: Double) -> RaceCallLine.Drama { build.drama(at: time) }
+        func heat(at time: Double) -> Double { build.heat(at: time) }
         // A quicker caller says each line sooner, so more of them fit: more and more of them as
         // the race goes on, with less and less of a breath between.
         func spoken(_ text: String, at time: Double) -> Double {
-            seconds(toSay: text, pace: pace * RaceCallSettings.Energy.quickening(heat(at: time)))
+            // Less the silence a recording ends with, which is not waited for.
+            max(0.6, seconds(toSay: text, pace: pace * RaceCallSettings.Energy.quickening(heat(at: time))) - 0.2)
         }
-        func breath(at time: Double) -> Double { 0.32 - 0.22 * heat(at: time) }
+        func breath(at time: Double) -> Double { 0.32 - 0.27 * heat(at: time) }
 
         /// A line that would like to start at `time` and is not worth saying after `latest`.
         struct Wish { let time: Double; let latest: Double; let rank: Int; let kind: RaceCallLine.Kind; let goat: Int; let text: String }
@@ -687,6 +800,13 @@ extension RaceCallScript {
     }
 }
 
+/// A short line the caller can throw in when there would otherwise be silence. It is true, and
+/// so can be said, from `line.time` until `until`.
+struct RaceCallSpare: Equatable {
+    let line: RaceCallLine
+    let until: Double
+}
+
 /// One thing the caller says between the call to the post and the off.
 struct RaceIntroLine: Equatable {
     let text: String
@@ -698,16 +818,16 @@ struct RaceIntroLine: Equatable {
 }
 
 extension RaceCallScript {
-    /// The introduction: where we are and what they are running for, one of the field to keep an
-    /// eye on, and the field at the post. The first and last lines have no goat's name in them, so
-    /// a voice service records them once per venue and prize, not once per race. Nothing in it
-    /// gives the result away: the goat picked out is drawn without looking at who wins.
-    static func intro(goats: [Goat], venue: String, prize: String, furlongs: Int, heckling: Bool, seed: UInt64) -> [RaceIntroLine] {
-        guard goats.count >= 2 else { return [] }
-        var rng = SeededRNG(seed: seed ^ 0x1470_0DCE_0057)
+    /// The call to the post, said on the start screen after the bugle: where we are and what they
+    /// are running for, then how to get in and how long there is. No goat is named, so a voice
+    /// service records these once per venue, prize and clock, not once per race.
+    static func post(goats: Int, venue: String, prize: String, furlongs: Int, minutes: Int, phones: Bool, seed: UInt64) -> [RaceIntroLine] {
+        guard goats >= 2 else { return [] }
+        var rng = SeededRNG(seed: seed ^ 0x9057_0CA1_1000)
         func pick<T>(_ options: [T]) -> T { options[rng.nextFace(sides: options.count) - 1] }
-        let words = [2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight", 9: "Nine", 10: "Ten", 11: "Eleven", 12: "Twelve"]
-        let field = words[goats.count] ?? "\(goats.count)"
+        let words = [1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight", 9: "Nine", 10: "Ten", 11: "Eleven", 12: "Twelve",
+                     15: "Fifteen", 20: "Twenty", 30: "Thirty"]
+        let field = words[goats] ?? "\(goats)"
         let place = venue.trimmingCharacters(in: .whitespacesAndNewlines)
         let stake = prize.trimmingCharacters(in: .whitespacesAndNewlines)
         let race = "the \(furlongs)-Furlong Dash"
@@ -715,17 +835,32 @@ extension RaceCallScript {
         switch (place.isEmpty, stake.isEmpty) {
         case (false, false):
             welcome = ["Welcome to \(place) for \(race)! \(field) goats, one winner, and a \(stake) on the line!",
-                       "Good evening from \(place)! It's post time, and they're running for a \(stake)!",
+                       "Good evening from \(place)! The goats are coming to the post, and they're running for a \(stake)!",
                        "It's race time at \(place)! \(field) goats go to post, and a \(stake) goes to the winner!"]
         case (false, true):
             welcome = ["Welcome to \(place) for \(race)! \(field) goats, and only one winner!",
                        "It's race time at \(place)! \(field) goats go to post for \(race)!"]
         case (true, false):
-            welcome = ["It's post time for \(race)! \(field) goats, one winner, and a \(stake) on the line!"]
+            welcome = ["The goats are coming to the post for \(race)! \(field) goats, one winner, and a \(stake) on the line!"]
         case (true, true):
-            welcome = ["It's post time for \(race)! \(field) goats, and only one winner!"]
+            welcome = ["The goats are coming to the post for \(race)! \(field) goats, and only one winner!"]
         }
-        var lines = [RaceIntroLine(text: pick(welcome), goat: nil, drama: .settled)]
+        let clock = minutes <= 0 ? "" : "\(words[minutes] ?? "\(minutes)") minute\(minutes == 1 ? "" : "s") to post!"
+        let way = phones
+            ? pick(["Scan the code and pick your goat!", "Get your phones out, scan the code and pick your goat!"])
+            : pick(["Get your tickets in!", "Pick your goat and get your ticket in!"])
+        return [RaceIntroLine(text: pick(welcome), goat: nil, drama: .settled),
+                RaceIntroLine(text: clock.isEmpty ? way : way + " " + clock, goat: nil, drama: .building)]
+    }
+
+    /// In the gate, just before the off: one of the field to keep an eye on, and the field at the
+    /// post. Nothing in it gives the result away: the goat picked out is drawn without looking
+    /// at who wins. (The welcome and the prize were said at the call to the post: `post`.)
+    static func intro(goats: [Goat], heckling: Bool, seed: UInt64) -> [RaceIntroLine] {
+        guard goats.count >= 2 else { return [] }
+        var rng = SeededRNG(seed: seed ^ 0x1470_0DCE_0057)
+        func pick<T>(_ options: [T]) -> T { options[rng.nextFace(sides: options.count) - 1] }
+        var lines: [RaceIntroLine] = []
 
         let index = rng.nextFace(sides: goats.count) - 1
         let goat = goats[index]
@@ -739,7 +874,7 @@ extension RaceCallScript {
         }
         lines.append(RaceIntroLine(text: watch, goat: index, drama: .settled))
 
-        lines.append(RaceIntroLine(text: pick(["They're at the post!", "The goats are in the gate!", "The field is set. Here we go!"]),
+        lines.append(RaceIntroLine(text: pick(["They're in the gate!", "The goats are in the gate!", "They're all in. The field is set!"]),
                                    goat: nil, drama: .building))
         return lines
     }

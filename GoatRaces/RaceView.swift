@@ -253,12 +253,13 @@ struct RaceView: View {
                                   pace: show.call.energy.pace)
             : []
         let winnersLine = show.call.hasCaller && show.heckling ? RaceCommentary.winLine(for: goats[result.winnerIndex], seed: result.seed) : ""
-        // Before the off the caller says where we are, what they are running for and who to watch.
+        // In the gate the caller picks out one to watch and says the field is set.
         let intro = show.call.hasCaller
-            ? RaceCallScript.intro(goats: goats, venue: show.venue.name, prize: show.prizeHeadline, furlongs: result.config.furlongs,
-                                   heckling: show.heckling, seed: result.seed)
+            ? RaceCallScript.intro(goats: goats, heckling: show.heckling, seed: result.seed)
             : []
-        audio.prepare(call: call, intro: intro, afterwards: winnersLine.isEmpty ? [] : [winnersLine], settings: show.call)
+        // And short lines for wherever the call would leave a silence, so the stretch is called nonstop.
+        let spares = show.call.hasCaller ? RaceCallScript.spares(timeline: scene.timeline, goats: goats, pace: show.call.energy.pace) : []
+        audio.prepare(call: call, spares: spares, intro: intro, afterwards: winnersLine.isEmpty ? [] : [winnersLine], settings: show.call)
         #if DEBUG
         // `-printCall` writes the caller's script to the console, to read a race's call without listening to it.
         if ProcessInfo.processInfo.arguments.contains("-printCall") {
@@ -267,6 +268,10 @@ struct RaceView: View {
                 print(String(format: "CALL %5.1fs %-9@ heat %.2f  speed x%.2f  volume %3.0f%%  #%d  %@", line.time, line.kind.rawValue as NSString, line.excitement,
                              show.call.energy.playback(line.kind == .finish ? RaceCallLine.finishPace : line.excitement),
                              100 * show.call.energy.loudness(line.excitement), goats[line.goat].number, line.text as NSString))
+            }
+            for spare in spares {
+                print(String(format: "CALL spare %5.1f-%5.1fs heat %.2f  #%d  %@", spare.line.time, spare.until, spare.line.excitement,
+                             goats[spare.line.goat].number, spare.line.text as NSString))
             }
             let talking = call.dropLast().reduce(0) { $0 + $1.seconds }
             print(String(format: "CALL race lasts %.1fs, %d lines, talking for %.0f%% of it, %d characters; winner's line: %@", scene.timeline.duration,
@@ -281,15 +286,13 @@ struct RaceView: View {
             waited += 1
         }
         withAnimation(.easeOut(duration: 0.5)) { sceneReady = true }
-        // The bugle plays the call to the post. With no caller the countdown is timed to end as it
-        // does; with one, the bugle plays out, the caller introduces the race, and then they count.
-        let bugle = audio.fanfare()
-        let counting = 0.9 + 3 * 0.85
+        // The call to the post was sounded on the start screen. Here the field is in the gate:
+        // the caller picks one out and says they are set, then the count, the bell, and they are off.
         if intro.isEmpty {
-            try? await Task.sleep(nanoseconds: UInt64((0.9 + max(0, bugle + 0.15 - counting)) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: 900_000_000)
             if Task.isCancelled { return }
         } else {
-            try? await Task.sleep(nanoseconds: UInt64((bugle + 0.3) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: 600_000_000)
             if Task.isCancelled { return }
             for (index, line) in intro.enumerated() {
                 let seconds = await audio.introduce(line.text)

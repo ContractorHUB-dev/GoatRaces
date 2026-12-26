@@ -80,6 +80,12 @@ struct SettingsView: View {
                         ForEach(HouseRules.scheduleChoices, id: \.self) { Text(HouseRules.scheduleLabel($0)).tag($0) }
                     }
                     .pickerStyle(.navigationLink)
+                    if store.settings.rules.raceEveryMinutes == 0 {
+                        Picker("Once called, guests pick for", selection: rule(\.pickMinutes)) {
+                            ForEach(HouseRules.pickChoices, id: \.self) { Text(HouseRules.pickLabel($0)).tag($0) }
+                        }
+                        .pickerStyle(.navigationLink)
+                    }
                 } header: {
                     Text("House rules")
                 } footer: {
@@ -147,7 +153,7 @@ struct SettingsView: View {
                 }
 
                 Section("The show") {
-                    Toggle("Heckling during the race", isOn: $store.settings.heckling)
+                    Toggle("Jokes and roasts during the race", isOn: $store.settings.heckling)
                     Toggle("Show the dice rolls", isOn: $store.settings.showDice)
                     NavigationLink {
                         CallerView(store: store)
@@ -779,6 +785,9 @@ private struct CallerView: View {
     @State private var voices: [ServiceVoice] = []
     @State private var status = ""
     @State private var working = false
+    #if DEBUG
+    @State private var playing = ""
+    #endif
     @State private var showLibrary = ProcessInfo.processInfo.arguments.contains("-settingsVoices")
 
     private static let sample = "And they're off! Number four is away with the lead! Number seven is second on the outside!"
@@ -850,6 +859,32 @@ private struct CallerView: View {
                     Text(status)
                 }
             }
+
+            #if DEBUG
+            Section {
+                Button(working ? "Playing…" : "Compare all seven") {
+                    Task { await compareTakes(ElevenLabs.takes) }
+                }
+                .disabled(working)
+                ForEach(ElevenLabs.takes) { take in
+                    Button {
+                        Task { await compareTakes([take]) }
+                    } label: {
+                        HStack {
+                            Text("Take \(take.id)").bold()
+                            Text(take.what)
+                            Spacer()
+                            if playing == take.id { Image(systemName: "speaker.wave.3.fill") }
+                        }
+                    }
+                    .disabled(working)
+                }
+            } header: {
+                Text("Listening test: the same call, said seven ways")
+            } footer: {
+                Text(playing.isEmpty ? "Debug builds only. Each take is recorded once in the chosen voice and then kept." : "Now playing take \(playing)")
+            }
+            #endif
         }
         .navigationTitle("Race caller and sound")
         .navigationDestination(isPresented: $showLibrary) { VoiceLibraryView(store: store) }
@@ -857,6 +892,31 @@ private struct CallerView: View {
             await loadVoices()
             #if DEBUG
             // `-callSample` says the sample line on arrival and prints how it went.
+            // `-makeSounds` has the service make the race's sounds and leaves them in the temporary folder.
+            if ProcessInfo.processInfo.arguments.contains("-makeSounds"), let key = VoiceKey.read() {
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("made-sounds", isDirectory: true)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let only = UserDefaults.standard.string(forKey: "makeSounds") ?? ""
+                // `-makeSoundAs <name> -makeSoundPrompt "<what>" -makeSoundSeconds <n>` tries out one more.
+                var wanted = ElevenLabs.soundsWanted.filter { only.isEmpty || only.contains($0.name) }
+                if let name = UserDefaults.standard.string(forKey: "makeSoundAs"), let prompt = UserDefaults.standard.string(forKey: "makeSoundPrompt") {
+                    let seconds = UserDefaults.standard.double(forKey: "makeSoundSeconds")
+                    wanted = [(name, prompt, seconds > 0 ? seconds : 3, false)]
+                }
+                for sound in wanted {
+                    do {
+                        let audio = try await ElevenLabs(key: key).soundEffect(sound.prompt, seconds: sound.seconds, loop: sound.loop)
+                        try audio.write(to: folder.appendingPathComponent(sound.name + ".mp3"))
+                        print("made sound: \(sound.name) \(audio.count) bytes")
+                    } catch {
+                        print("made sound: \(sound.name) FAILED \((error as? VoiceError)?.message ?? "\(error)")")
+                    }
+                }
+                print("made sounds: done")
+            }
+            if ProcessInfo.processInfo.arguments.contains("-callTakes") {
+                await compareTakes(ElevenLabs.takes)
+            }
             if ProcessInfo.processInfo.arguments.contains("-callSample") {
                 await hearSample()
                 print("call sample:", status.isEmpty ? "spoken as \(store.settings.call.energy.rawValue) by \(store.settings.call.voiceName)" : status)
@@ -892,6 +952,9 @@ private struct CallerView: View {
             // The ones that sound like announcers come first in the list.
             let found = ElevenLabs.callersFirst(try await ElevenLabs(key: key).voices()) { $0.name + " " + $0.about }
             voices = found
+            #if DEBUG
+            for voice in found { print("account voice: \(voice.name) | \(voice.id)\(voice.premade ? " | premade" : "")") }
+            #endif
             if !found.contains(where: { $0.id == store.settings.call.voiceID }),
                let starter = await ElevenLabs(key: key).startingVoice() {
                 store.settings.call.voiceID = starter.id
@@ -903,6 +966,26 @@ private struct CallerView: View {
             status = (error as? VoiceError)?.message ?? "Couldn't load the voices."
         }
     }
+
+    #if DEBUG
+    private func compareTakes(_ takes: [ElevenLabs.Take]) async {
+        working = true
+        status = ""
+        for take in takes {
+            playing = take.id
+            print("take \(take.id): \(take.what): \(take.text)")
+            do {
+                let seconds = try await RaceAudio.shared.hear(take, settings: store.settings.call)
+                try? await Task.sleep(nanoseconds: UInt64((seconds + 1.5) * 1_000_000_000))
+            } catch {
+                status = "Take \(take.id): " + ((error as? VoiceError)?.message ?? "Something went wrong.")
+                print("take \(take.id) failed: \(status)")
+            }
+        }
+        playing = ""
+        working = false
+    }
+    #endif
 
     private func hearSample() async {
         working = true

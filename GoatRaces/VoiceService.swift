@@ -100,8 +100,10 @@ struct ElevenLabs {
     /// Both are pushed further the later in the race the line comes.
     static func delivery(_ energy: RaceCallSettings.Energy, drama: RaceCallLine.Drama = .settled, excitement: Double? = nil) -> [String: Any] {
         let lift = Double(level(excitement, drama))
-        return ["stability": max(0.1, energy.stability + 0.07 - 0.05 * lift), "similarity_boost": 0.75,
-                "style": min(1, energy.style - 0.12 + 0.055 * lift), "use_speaker_boost": true, "speed": energy.speed]
+        // The last step of the build gets an extra shove: as loose and as worked up as the voice goes.
+        let top = lift >= 4 ? 1.0 : 0
+        return ["stability": max(0.1, energy.stability + 0.07 - 0.05 * lift - 0.05 * top), "similarity_boost": 0.75,
+                "style": min(1, energy.style - 0.12 + 0.055 * lift + 0.08 * top), "use_speaker_boost": true, "speed": energy.speed]
     }
 
     /// The build in five steps, 0 to 4. A recording is made (and kept) for a step, not for an
@@ -122,7 +124,7 @@ struct ElevenLabs {
         let text = RaceCallScript.cadence(text, drama: drama)
         guard takesDirection(model) else { return text }
         let shouted = energy.shouts(drama)
-        return (shouted ? "[shouting] " : "[excited] ") + (shouted && level(excitement, drama) == 4 ? text.uppercased() : text)
+        return (shouted ? "[shouting] " : "[excited] ") + (shouted && level(excitement, drama) >= 3 ? text.uppercased() : text)
     }
 
     /// What tells one recording of a line from another made with a different delivery.
@@ -159,9 +161,20 @@ struct ElevenLabs {
                                          about: "", preview: nil, added: false)
     static let houseVoiceOwner = "fd99b11504e8c1aac6e847ea61616cd450db4e2b1b8aaa196c35d58c85fd9f28"
 
-    /// The house voice, if it is already on the account.
+    /// The caller made for these races: a voice called "Racecaller", designed on the ElevenLabs
+    /// account itself. It is not in the public library, so the app cannot add it to another
+    /// account; an account that has it (or its own voice of that name) starts with it.
+    static let ownCallerID = "70ZhDMWlgOr3k2nM4c8k"
+    static let ownCallerName = "Racecaller"
+
+    static func ownCaller(among voices: [ServiceVoice]) -> ServiceVoice? {
+        voices.first { $0.id == ownCallerID } ?? voices.first { $0.name.caseInsensitiveCompare(ownCallerName) == .orderedSame }
+    }
+
+    /// The voice a venue starts with, if it is already on the account: its own Racecaller
+    /// first, then the announcer from the library.
     static func houseVoice(among voices: [ServiceVoice]) -> ServiceVoice? {
-        voices.first { $0.id == houseVoice.id } ?? voices.first { $0.name == houseVoice.name }
+        ownCaller(among: voices) ?? voices.first { $0.id == houseVoice.id } ?? voices.first { $0.name == houseVoice.name }
     }
 
     /// Who calls when the chosen voice is one this account's plan cannot use: the most
@@ -170,8 +183,9 @@ struct ElevenLabs {
         bestCaller(among: voices.filter { $0.premade && $0.id != refused })
     }
 
-    /// The voice for a venue that has not chosen one: the house voice, added to the account from
-    /// the library if it is not there yet; failing that, the most caller-like voice it has.
+    /// The voice for a venue that has not chosen one: the account's own Racecaller if it has one;
+    /// else the house announcer, added to the account from the library if it is not there yet;
+    /// failing that, the most caller-like voice it has.
     func startingVoice() async -> ServiceVoice? {
         let found = (try? await voices()) ?? []
         if let house = Self.houseVoice(among: found) { return house }
@@ -183,7 +197,7 @@ struct ElevenLabs {
     /// it. Narrators and soothing voices score below nothing: they are the ones that sound slow.
     static func callerScore(_ description: String) -> Int {
         let wanted: [(word: String, points: Int)] = [
-            ("announcer", 6), ("commentator", 6), ("commentary", 6), ("sportscaster", 6), ("sports", 5), ("sport", 5),
+            ("racecaller", 30), ("caller", 6), ("announcer", 6), ("commentator", 6), ("commentary", 6), ("sportscaster", 6), ("sports", 5), ("sport", 5),
             ("racing", 5), ("broadcaster", 4), ("hype", 4), ("hyped", 4), ("energetic", 3), ("intense", 3),
             ("excited", 3), ("exciting", 3), ("enthusiastic", 3), ("dynamic", 3), ("fast", 3), ("lively", 2),
             ("upbeat", 2), ("booming", 2), ("loud", 2), ("stadium", 2), ("radio", 2), ("news", 2), ("confident", 2),
@@ -304,6 +318,68 @@ struct ElevenLabs {
         ])
         return request
     }
+
+    #if DEBUG
+    /// One way of saying the same call, to compare by ear (Back Office, debug builds only).
+    struct Take: Identifiable {
+        let id: String              // the letter it is known by
+        let what: String            // what is different about it
+        let text: String
+        var model = ElevenLabs.models[0]
+        var stability = 0.3
+        var style = 0.6
+    }
+
+    /// The same four phrases, said seven ways.
+    static let takes: [Take] = {
+        let phrases = ["And they're off", "Cat Lady's Army is away with the lead", "Rookie is second on the outside", "and Boss Man is third"]
+        let marks = phrases.joined(separator: "! ") + "!"
+        let stops = phrases.joined(separator: ". ") + "."
+        let run = phrases.joined(separator: ", ") + "."
+        return [
+            Take(id: "A", what: "exclamation marks (builds 1 to 6)", text: "[shouting] " + marks),
+            Take(id: "B", what: "full stops (build 7)", text: "[shouting] " + stops),
+            Take(id: "C", what: "one breath: commas, one full stop", text: "[shouting] " + run),
+            Take(id: "D", what: "one breath, no direction to shout", text: run),
+            Take(id: "E", what: "one breath, held steady like a chant", text: "[shouting] " + run, stability: 0.9, style: 0.15),
+            Take(id: "F", what: "one breath, told to call it like a track announcer",
+                 text: "[fast horse race track announcer, chanting on one note, voice drops on the last word] " + run, stability: 0.6, style: 0.4),
+            Take(id: "G", what: "one breath, the older voice model", text: run, model: "eleven_flash_v2_5"),
+        ]
+    }()
+
+    /// The race's sounds, as asked of the service's sound-effects maker: name, what to make, seconds, whether it loops.
+    static let soundsWanted: [(name: String, prompt: String, seconds: Double, loop: Bool)] = [
+        ("bell", "An old electric school fire alarm bell, a hammer striking a metal gong very fast in one long unbroken loud ring, close up, no voices, no music", 3, false),
+        ("hooves", "Many horses galloping at full speed on a dirt track, close, thundering hooves in a steady rhythm, no voices, no music", 6, true),
+        ("crowd", "A large excited crowd in a racetrack grandstand cheering and shouting during a race, a constant roar of many voices, no announcer, no music", 15, true),
+        ("roar", "A huge crowd erupts into a roar of cheering, whistles and applause as the winner crosses the finish line", 8, false),
+    ]
+
+    /// A sound effect as MP3 (debug builds only: used to make the files in `Sounds`).
+    func soundEffect(_ prompt: String, seconds: Double, loop: Bool) async throws -> Data {
+        var request = URLRequest(url: URL(string: Self.host + "/v1/sound-generation?output_format=mp3_44100_128")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.setValue(key, forHTTPHeaderField: "xi-api-key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["text": prompt, "duration_seconds": seconds, "prompt_influence": 0.5, "loop": loop])
+        return try await send(request)
+    }
+
+    func speech(_ take: Take, voice: String, speed: Double) async throws -> Data {
+        var request = URLRequest(url: URL(string: Self.host + "/v1/text-to-speech/\(voice)?output_format=mp3_44100_128")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue(key, forHTTPHeaderField: "xi-api-key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "text": take.text, "model_id": take.model,
+            "voice_settings": ["stability": take.stability, "similarity_boost": 0.75, "style": take.style, "use_speaker_boost": true, "speed": speed],
+        ])
+        return try await send(request)
+    }
+    #endif
 
     private func send(_ request: URLRequest) async throws -> Data {
         let data: Data

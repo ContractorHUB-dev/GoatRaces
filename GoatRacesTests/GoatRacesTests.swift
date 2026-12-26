@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import UIKit
 import Testing
@@ -1197,9 +1198,10 @@ struct HouseRulesTests {
         let store = SettingsStore(defaults: defaults)
         let room = PickRoom()
         let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
-        #expect(room.startsAt == nil)          // staff start races unless told otherwise
+        // Unless told otherwise the logo is up until staff call a race.
+        #expect(room.startsAt == nil && coordinator.phase == .idle && room.phase == .idle)
         coordinator.tick(now: Date().addingTimeInterval(86_400))
-        #expect(coordinator.phase == .ready)
+        #expect(coordinator.phase == .idle)
 
         let old = store.settings
         store.settings.rules.raceEveryMinutes = 5
@@ -1225,7 +1227,202 @@ struct HouseRulesTests {
         coordinator.raceFinishedAnimating(result: result)
         coordinator.returnToReady()
         #expect(room.startsAt != nil)
-        #expect(room.phase == .open)
+        #expect(room.phase == .open && coordinator.phase == .ready)
+    }
+
+    @Test func aCalledRaceGoesOffWhenThePickingTimeRunsOut() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        store.settings.rules.signup = .off
+        let room = PickRoom()
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        let api = SettingsAPI(store: store, room: room)
+        let phone = String(format: "%032x", 7)
+        let now = Date()
+
+        // The logo is up: phones are told a race is coming, and there is nothing to pick.
+        #expect(coordinator.phase == .idle)
+        var state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "p", now: now))
+        #expect(state["phase"] as? String == "idle" && state["startsIn"] == nil)
+        #expect(room.pick(player: phone, address: nil, number: 1, round: room.round) == .closed)
+
+        // Called to the post: picks open and the clock starts (two minutes unless the house says otherwise).
+        #expect(store.settings.rules.pickMinutes == 2 && store.settings.rules.minutesToPost == 2)
+        let round = room.round
+        coordinator.callToPost(now: now)
+        #expect(coordinator.phase == .ready && room.phase == .open && room.round == round + 1)
+        #expect(room.startsAt == now.addingTimeInterval(120))
+        state = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "p", now: now.addingTimeInterval(30)))
+        #expect(state["phase"] as? String == "open" && state["startsIn"] as? Int == 90)
+        #expect(room.pick(player: phone, address: nil, number: 1, round: room.round) == nil)
+        coordinator.callToPost(now: now.addingTimeInterval(60))          // calling it again does not restart the clock
+        #expect(room.startsAt == now.addingTimeInterval(120) && room.picks.count == 1)
+
+        coordinator.tick(now: now.addingTimeInterval(119))
+        #expect(coordinator.phase == .ready)
+        coordinator.tick(now: now.addingTimeInterval(120))
+        guard case .racing(let result) = coordinator.phase else {
+            Issue.record("the race should have gone off when the clock ran out")
+            return
+        }
+        // After the winner, back to the logo, with the next field drawn.
+        coordinator.raceFinishedAnimating(result: result)
+        coordinator.returnToReady()
+        #expect(coordinator.phase == .idle && room.phase == .idle && room.startsAt == nil && room.goats.count == coordinator.lineup.count)
+
+        // A house with no clock: called, it waits for staff.
+        let old = store.settings
+        store.settings.rules.pickMinutes = 0
+        coordinator.settingsChanged(from: old, to: store.settings)
+        coordinator.callToPost(now: now)
+        #expect(coordinator.phase == .ready && room.startsAt == nil)
+        coordinator.tick(now: now.addingTimeInterval(86_400))
+        #expect(coordinator.phase == .ready)
+        coordinator.startRace()
+        guard case .racing = coordinator.phase else {
+            Issue.record("staff should be able to start it")
+            return
+        }
+        #expect(HouseRules().sanitized().pickMinutes == 2)
+        var wild = HouseRules(); wild.pickMinutes = 999
+        #expect(wild.sanitized().pickMinutes == 30)
+    }
+
+    @Test func staffCallAndStartTheRaceFromAPhone() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        let api = SettingsAPI(store: store, room: room)
+        let now = Date()
+        let start = #"{"action":"start"}"#, ready = #"{"action":"ready"}"#
+        func staff(_ method: String, _ body: String = "", at time: Date) -> HTTPResponse {
+            api.respond(to: request(method, "/api/race", code: store.accessCode, body: body), from: "p", now: time)
+        }
+
+        // Only staff, and only things that make sense where the TV is.
+        #expect(api.respond(to: request("POST", "/api/race", body: start), from: "p", now: now).status == 401)
+        #expect(api.respond(to: request("GET", "/api/race"), from: "p", now: now).status == 401)
+        #expect(staff("POST", ready, at: now).status == 409)
+        #expect(staff("POST", #"{"action":"dance"}"#, at: now).status == 400)
+        let logo = try json(staff("GET", at: now))
+        #expect(logo["phase"] as? String == "idle" && logo["startsIn"] == nil)
+        #expect((logo["goats"] as? [[String: Any]])?.count == coordinator.lineup.count)
+        #expect(coordinator.phase == .idle && room.waiting(now: now) == nil)
+
+        // A press nobody acted on (the Back Office was open on the TV) is forgotten, not sprung later.
+        #expect(staff("POST", start, at: now).status == 200)
+        coordinator.tick(now: now.addingTimeInterval(PickRoom.askLapses + 1))
+        #expect(coordinator.phase == .idle)
+
+        // The first press calls the race to the post: picks open, the clock starts.
+        let called = try json(staff("POST", start, at: now))
+        #expect(called["phase"] as? String == "idle" && called["asked"] as? String == "start")
+        coordinator.tick(now: now.addingTimeInterval(1))
+        #expect(coordinator.phase == .ready && room.phase == .open)
+        let picking = try json(staff("GET", at: now.addingTimeInterval(11)))
+        #expect(picking["phase"] as? String == "open" && picking["asked"] == nil && picking["startsIn"] as? Int == 110)
+
+        // The second sends them off now, without waiting for the clock.
+        #expect(staff("POST", start, at: now.addingTimeInterval(11)).status == 200)
+        coordinator.tick(now: now.addingTimeInterval(12))
+        guard case .racing(let result) = coordinator.phase else {
+            Issue.record("the race should have started")
+            return
+        }
+        let running = try json(staff("GET", at: now.addingTimeInterval(13)))
+        #expect(running["phase"] as? String == "racing" && running["asked"] == nil && running["winner"] == nil && running["startsIn"] == nil)
+        #expect(staff("POST", start, at: now.addingTimeInterval(13)).status == 409)
+
+        // From the Winner screen: back to the logo, or straight on to the next race.
+        coordinator.raceFinishedAnimating(result: result)
+        let over = try json(staff("POST", ready, at: now.addingTimeInterval(200)))
+        #expect(over["phase"] as? String == "finished")
+        #expect((over["winner"] as? String)?.hasPrefix("#\(result.winnerNumber) ") == true)
+        coordinator.tick(now: now.addingTimeInterval(201))
+        #expect(coordinator.phase == .idle && room.phase == .idle)
+
+        coordinator.startRace()
+        guard case .racing(let second) = coordinator.phase else {
+            Issue.record("a race started from the logo is called and sent off in one go")
+            return
+        }
+        coordinator.raceFinishedAnimating(result: second)
+        let round = room.round
+        #expect(staff("POST", start, at: now.addingTimeInterval(400)).status == 200)
+        coordinator.tick(now: now.addingTimeInterval(401))
+        #expect(coordinator.phase == .ready && room.phase == .open && room.round == round + 1)
+        #expect(room.startsAt == now.addingTimeInterval(401 + 120))
+    }
+
+    @Test func staffFixOneRaceFromAPhoneAndOnlyThatRace() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        let api = SettingsAPI(store: store, room: room)
+        let code = store.accessCode
+        func fix(_ goat: String?) -> HTTPResponse {
+            let wanted: [String: Any] = ["action": "fix", "goat": goat.map { $0 as Any } ?? NSNull()]
+            let body = try! JSONSerialization.data(withJSONObject: wanted)
+            return api.respond(to: request("POST", "/api/race", code: code, body: String(decoding: body, as: UTF8.self)), from: "p")
+        }
+
+        for turn in 0..<6 {
+            // Fixed while the logo is up on even turns, after the call to the post on odd ones: either way it holds.
+            if turn % 2 == 1 { coordinator.callToPost() }
+            let chosen = coordinator.lineup[coordinator.lineup.count - 1].name
+            #expect(fix("No Such Goat").status == 409)
+            let fixed = try json(fix(chosen))
+            #expect(fixed["fixed"] as? String == chosen && fixed["numbersHidden"] as? Bool == true)
+            coordinator.callToPost()
+            #expect(room.fixedWinner == chosen && room.phase == .open)
+            // Staff see names without numbers; guests see numbers without names. Nobody can pick the fixed goat on purpose.
+            let staff = try json(api.respond(to: request("GET", "/api/race", code: code), from: "p"))
+            #expect((staff["goats"] as? [[String: Any]])?.allSatisfy { $0["number"] == nil && $0["name"] != nil } == true)
+            let guest = try json(api.respond(to: request("GET", "/api/game"), from: "p"))
+            #expect(guest["numbersHidden"] as? Bool == true)
+            #expect((guest["goats"] as? [[String: Any]])?.allSatisfy { $0["name"] == nil } == true)
+            #expect(!String(decoding: api.respond(to: request("GET", "/api/game"), from: "p").body, as: UTF8.self).contains("fixed"))
+            #expect(coordinator.numbersHidden)
+
+            _ = api.respond(to: request("POST", "/api/race", code: code, body: #"{"action":"start"}"#), from: "p")
+            coordinator.tick()
+            guard case .racing(let result) = coordinator.phase else {
+                Issue.record("the race should have started")
+                return
+            }
+            #expect(coordinator.lineup[result.winnerIndex].name == chosen)
+            #expect(result.rigNote?.contains(chosen) == true)
+            #expect(fix(chosen).status == 409)          // too late once they are running
+            coordinator.raceFinishedAnimating(result: result)
+            coordinator.returnToReady()
+            // The next race is straight again.
+            #expect(room.fixedWinner == nil && !coordinator.numbersHidden)
+        }
+
+        // Taking the fix off, and a fix on a goat that leaves the field, both leave it to the dice.
+        let name = coordinator.lineup[0].name
+        #expect(fix(name).status == 200 && room.fixedWinner == name)
+        #expect(fix(nil).status == 200 && room.fixedWinner == nil)
+        #expect(fix(name).status == 200)
+        room.show(coordinator.lineup.filter { $0.name != name })
+        #expect(room.fixedWinner == nil)
+    }
+
+    @Test func theStaffPageHasANextRaceCard() {
+        #expect(PlayerWebPage.html.contains("Next race soon"))
+        let page = SettingsWebPage.html
+        for piece in ["Next race", "raceGo", "/api/race", "Call to the post", "Start the race now", "Call the next race to the post", "Fix this race for",
+                      "Time to pick", "Jokes and roasts in the call", "Updated from the TV"] {
+            #expect(page.contains(piece), "the staff page should have \(piece)")
+        }
     }
 
     @Test func theVenueIsOnThePageGuestsSeeAndOnlyStaffCanChangeIt() throws {
@@ -1327,6 +1524,7 @@ struct PrizeTests {
         let room = PickRoom()
         store.settings.rules.signup = .off
         let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        coordinator.callToPost()
         let api = SettingsAPI(store: store, room: room)
         let phones = (1...8).map { String(format: "%032x", $0) }
         store.settings.onePickPerAddress = false
@@ -1976,6 +2174,91 @@ struct RaceCallTests {
         }
     }
 
+    @Test func theStretchIsCalledWithoutAGap() {
+        var random = SystemRandomNumberGenerator()
+        for race in races(30) {
+            let lineup = goats(&random)
+            let build = RaceCallScript.Build(timeline: race.timeline)
+            let spares = RaceCallScript.spares(timeline: race.timeline, goats: lineup)
+            let orders = RaceCallScript.orders(timeline: race.timeline)
+            #expect(!spares.isEmpty)
+            for spare in spares {
+                // Never before the field has settled or past the line, and short enough to squeeze in.
+                #expect(spare.line.time >= 7.9 && spare.until <= race.timeline.duration && spare.until > spare.line.time)
+                #expect(spare.line.text.count <= 60, "\(spare.line.text) is too long to throw in")
+                #expect(spare.line.kind == .filler)
+                // The stretch has its own, and they are the hottest.
+                if spare.line.time >= build.drive - 0.5 { #expect(spare.line.excitement >= 0.6) }
+                // A goat it names is at the front of the field for as long as it is offered.
+                for time in stride(from: spare.line.time, to: spare.until, by: 0.5) {
+                    let front = orders[min(Int(time / 0.25), orders.count - 1)].prefix(2).map { lineup[$0].name }
+                    for goat in lineup where spare.line.text.contains(goat.name) {
+                        #expect(front.contains(goat.name), "\(spare.line.text) at \(time)s, when the front two are \(front)")
+                    }
+                }
+            }
+            // There is something to say at any moment of the race...
+            for time in stride(from: 10.0, to: race.timeline.duration - 3, by: 0.5) {
+                #expect(spares.contains { $0.line.time <= time && time <= $0.until }, "nothing to say at \(time)s")
+            }
+            // ...and down the stretch several things, so a silence can always be filled.
+            for time in stride(from: build.drive, to: race.timeline.duration - 3, by: 0.5) {
+                #expect(spares.filter { $0.line.time <= time && time <= $0.until }.count >= 4, "little to say at \(time)s")
+            }
+        }
+    }
+
+    @Test func aSpareIsOnlySaidWhenItFitsAndHasNotJustBeenSaid() {
+        func spare(_ text: String, _ from: Double, _ until: Double, seconds: Double) -> RaceCallSpare {
+            RaceCallSpare(line: RaceCallLine(id: 1, time: from, kind: .filler, goat: 0, text: text, seconds: seconds, drama: .driving, excitement: 0.8), until: until)
+        }
+        let spares = [spare("To the wire!", 80, 100, seconds: 1.0), spare("It's Rookie and Boss!", 80, 90, seconds: 2.0), spare("Here they come!", 95, 100, seconds: 1.2)]
+        // The one that fills more of the gap; nothing that runs past the deadline, is not true yet, or is no longer true.
+        #expect(RaceCallScript.spare(among: spares, at: 82, deadline: 85)?.line.text == "It's Rookie and Boss!")
+        #expect(RaceCallScript.spare(among: spares, at: 82, deadline: 83.5)?.line.text == "To the wire!")
+        #expect(RaceCallScript.spare(among: spares, at: 82, deadline: 82.5) == nil)
+        #expect(RaceCallScript.spare(among: spares, at: 92, deadline: 99)?.line.text == "To the wire!")
+        #expect(RaceCallScript.spare(among: spares, at: 70, deadline: 99) == nil)
+        // Not the same shout twice running, the real length of a recording counts, and only what has been recorded.
+        #expect(RaceCallScript.spare(among: spares, at: 84, deadline: 99, lastSaid: ["It's Rookie and Boss!": 82])?.line.text == "To the wire!")
+        #expect(RaceCallScript.spare(among: spares, at: 96, deadline: 99, lastSaid: ["To the wire!": 94, "Here they come!": 93]) == nil)
+        #expect(RaceCallScript.spare(among: spares, at: 82, deadline: 83.5, lengths: ["To the wire!": 1.8]) == nil)
+        #expect(RaceCallScript.spare(among: spares, at: 82, deadline: 85, ready: { $0 == "To the wire!" })?.line.text == "To the wire!")
+        // The caller waits most of a second to fill a silence at halfway and hardly at all on the line.
+        #expect(RaceAudio.quiet(0.3) > 0.5 && RaceAudio.quiet(0.8) < 0.25 && RaceAudio.quiet(1) <= 0.05)
+        #expect(RaceAudio.quiet(0.4) > RaceAudio.quiet(0.7))
+        // A line follows the last word of the one before, not the silence after it: a breath apart early on, none at the finish.
+        let trim = VoiceTrim.Silence(lead: 0.05, tail: 0.25)
+        #expect(abs(RaceAudio.heard(2.3, trim, rate: 1.25) - 1.6) < 0.001)
+        #expect(RaceAudio.breath(0) > 0.1 && RaceAudio.breath(1) == 0 && RaceAudio.breath(0.5) > RaceAudio.breath(0.9))
+        // A new leader is called on the moment early in the race and up to a second ahead of it in the last strides.
+        #expect(RaceAudio.anticipation(0.2) == 0 && RaceAudio.anticipation(0.6) > 0.4 && RaceAudio.anticipation(1) >= 1 && RaceAudio.anticipation(1) <= 1.3)
+    }
+
+    @Test func theSilenceAtEachEndOfARecordingIsMeasured() throws {
+        // 0.2 s of nothing, a second of tone, 0.3 s of nothing.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tone-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 66_150))
+        buffer.frameLength = 66_150
+        let samples = try #require(buffer.floatChannelData)[0]
+        for frame in 0..<66_150 {
+            samples[frame] = (8_820..<52_920).contains(frame) ? Float(0.5 * sin(2 * Double.pi * 440 * Double(frame) / 44_100)) : 0
+        }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+            ])
+            try file.write(from: buffer)
+        }
+        let silence = VoiceTrim.silence(in: try Data(contentsOf: url), type: "wav")
+        #expect(abs(silence.lead - 0.2) < 0.01 && abs(silence.tail - 0.3) < 0.01)
+        // Something that is not a recording has none, and neither has one with nothing in it.
+        #expect(VoiceTrim.silence(in: Data("not audio".utf8)) == VoiceTrim.Silence())
+    }
+
     @Test func theCallerGetsQuickerAndLouderAllTheWayRound() throws {
         let steps = Array(stride(from: 0.0, through: 1.0, by: 0.1))
         for energy in RaceCallSettings.Energy.allCases {
@@ -2011,7 +2294,8 @@ struct RaceCallTests {
         // Moments apart in the build are the same recording; the top of it is sent in capitals to the models that take direction.
         #expect(ElevenLabs.style(.hyped, drama: .driving, excitement: 0.70) == ElevenLabs.style(.hyped, drama: .driving, excitement: 0.80))
         #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.95) == "[shouting] ROOKIE DIGS IN.")
-        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.7) == "[shouting] Rookie digs in.")
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.7) == "[shouting] ROOKIE DIGS IN.")
+        #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_v4_turbo", energy: .hyped, drama: .driving, excitement: 0.6) == "[shouting] Rookie digs in.")
         #expect(ElevenLabs.script("Rookie digs in!", model: "eleven_flash_v2_5", energy: .hyped, drama: .driving, excitement: 0.95) == "Rookie digs in.")
         // The caller drops on the last word of a phrase; only the finish is left as a shout. The caption keeps its marks.
         #expect(RaceCallScript.cadence("Here comes Rookie! Here comes Rookie!", drama: .driving) == "Here comes Rookie. Here comes Rookie.")
@@ -2033,6 +2317,11 @@ struct RaceCallTests {
         #expect(voices.map(\.premade) == [false, false, true, true])
         // The house voice is the one a venue starts with, when the account has it.
         #expect(ElevenLabs.houseVoice(among: voices)?.id == "DduhIyyKkOosbP8VefhP")
+        // ...unless the account has its own Racecaller, by that voice's id or by the name; then that is where it starts.
+        let own = voices + [ServiceVoice(id: "mine1", name: "racecaller", about: "")]
+        #expect(ElevenLabs.ownCaller(among: voices) == nil && ElevenLabs.houseVoice(among: own)?.id == "mine1")
+        #expect(ElevenLabs.houseVoice(among: own + [ServiceVoice(id: ElevenLabs.ownCallerID, name: "Renamed", about: "")])?.id == ElevenLabs.ownCallerID)
+        #expect(ElevenLabs.bestCaller(among: own)?.id == "mine1")
         #expect(ElevenLabs.houseVoice(among: Array(voices.dropFirst())) == nil)
         #expect(ElevenLabs.houseVoice.name == "David - Sports Arena Announcer" && !ElevenLabs.houseVoice.owner.isEmpty)
         #expect(ElevenLabs.addRequest(ElevenLabs.houseVoice, key: "k").url?.absoluteString
@@ -2048,30 +2337,41 @@ struct RaceCallTests {
         var watched: [Int: Int] = [:], wins = 0
         for race in races(60) {
             let lineup = goats(&random)
-            let intro = RaceCallScript.intro(goats: lineup, venue: "The Rusty Anchor", prize: "$25 Gift Card", furlongs: 10, heckling: true, seed: race.result.seed)
-            #expect(intro.count == 3)
-            #expect(intro == RaceCallScript.intro(goats: lineup, venue: "The Rusty Anchor", prize: "$25 Gift Card", furlongs: 10, heckling: true, seed: race.result.seed))
-            // The welcome says where we are and what it is for; it and the last line name no goat,
-            // so a voice service records them once.
-            #expect(intro[0].text.contains("The Rusty Anchor") && intro[0].text.contains("a $25 Gift Card"))
-            #expect(intro[0].goat == nil && intro[2].goat == nil)
-            #expect(!lineup.contains { intro[0].text.contains($0.name) || intro[2].text.contains($0.name) })
-            #expect(intro[0].text.count <= 110)
-            // One of the field is picked out, by number and name, with its tagline.
-            let goat = lineup[intro[1].goat ?? 0]
-            #expect(intro[1].text.contains("number \(goat.number), \(goat.name)") || intro[1].text.contains("lane \(goat.number), \(goat.name)"))
-            #expect(intro[1].text.contains(goat.tagline))
+            // The call to the post, on the start screen: where we are, what it is for, how to get in and how long there is.
+            let post = RaceCallScript.post(goats: lineup.count, venue: "The Rusty Anchor", prize: "$25 Gift Card", furlongs: 10, minutes: 2, phones: true,
+                                           seed: race.result.seed)
+            #expect(post.count == 2)
+            #expect(post == RaceCallScript.post(goats: lineup.count, venue: "The Rusty Anchor", prize: "$25 Gift Card", furlongs: 10, minutes: 2, phones: true,
+                                                seed: race.result.seed))
+            #expect(post[0].text.contains("The Rusty Anchor") && post[0].text.contains("a $25 Gift Card") && post[0].text.count <= 110)
+            #expect(post[1].text.contains("can the code") && post[1].text.hasSuffix("Two minutes to post!"))
+            // No goat is named, so a voice service records these once.
+            #expect(post.allSatisfy { line in line.goat == nil && !lineup.contains { line.text.contains($0.name) } })
+
+            // In the gate: one of the field is picked out, by number and name, with its tagline, and the field is set.
+            let intro = RaceCallScript.intro(goats: lineup, heckling: true, seed: race.result.seed)
+            #expect(intro.count == 2)
+            #expect(intro == RaceCallScript.intro(goats: lineup, heckling: true, seed: race.result.seed))
+            let goat = lineup[intro[0].goat ?? 0]
+            #expect(intro[0].text.contains("number \(goat.number), \(goat.name)") || intro[0].text.contains("lane \(goat.number), \(goat.name)"))
+            #expect(intro[0].text.contains(goat.tagline))
+            #expect(intro[1].goat == nil && !lineup.contains { intro[1].text.contains($0.name) })
             #expect(intro.last?.drama == .building)
-            let plain = RaceCallScript.intro(goats: lineup, venue: "The Rusty Anchor", prize: "", furlongs: 10, heckling: false, seed: race.result.seed)
-            #expect(!plain[1].text.contains(lineup[plain[1].goat ?? 0].tagline) && !plain[0].text.contains("$"))
-            watched[intro[1].goat ?? -1, default: 0] += 1
-            if intro[1].goat == race.result.winnerIndex { wins += 1 }
+            let plain = RaceCallScript.intro(goats: lineup, heckling: false, seed: race.result.seed)
+            #expect(!plain[0].text.contains(lineup[plain[0].goat ?? 0].tagline))
+            watched[intro[0].goat ?? -1, default: 0] += 1
+            if intro[0].goat == race.result.winnerIndex { wins += 1 }
         }
         // Who gets picked out says nothing about who wins: every lane has its turn, and the one
         // picked out wins about one race in eight.
         #expect(watched.count >= 6)
         #expect(wins <= 20, "the goat to watch won \(wins) of 60")
-        #expect(RaceCallScript.intro(goats: [], venue: "x", prize: "y", furlongs: 10, heckling: true, seed: 1).isEmpty)
+        #expect(RaceCallScript.intro(goats: [], heckling: true, seed: 1).isEmpty)
+        // With no clock the caller does not promise one, a venue on paper tickets is not told to scan, and no prize means no dollar sign.
+        let byHand = RaceCallScript.post(goats: 8, venue: "The Rusty Anchor", prize: "", furlongs: 10, minutes: 0, phones: false, seed: 7)
+        #expect(!byHand[1].text.contains("minute") && byHand[1].text.contains("ticket") && !byHand[0].text.contains("$"))
+        #expect(RaceCallScript.post(goats: 8, venue: "", prize: "", furlongs: 10, minutes: 1, phones: true, seed: 7)[1].text.hasSuffix("One minute to post!"))
+        #expect(RaceCallScript.post(goats: 1, venue: "x", prize: "y", furlongs: 10, minutes: 2, phones: true, seed: 1).isEmpty)
     }
 
     @Test func theSameRaceGetsTheSameCall() {
@@ -2174,9 +2474,9 @@ struct RaceCallTests {
         }
         #expect(order.allSatisfy { (0.7...1.2).contains($0.speed) && !$0.label.isEmpty })
         // The newer models are told how to say it; the older one would read the direction out, so it is not sent one.
-        #expect(try sent("eleven_v4_turbo", .hyped, peak: true).text == "[shouting] Down the stretch.")
+        #expect(try sent("eleven_v4_turbo", .hyped, peak: true).text == "[shouting] DOWN THE STRETCH.")
         #expect(try sent("eleven_v4_turbo", .lively, peak: true).text == "[excited] Down the stretch.")
-        #expect(try sent("eleven_v4_turbo", .flatOut, peak: true).text == "[shouting] Down the stretch.")
+        #expect(try sent("eleven_v4_turbo", .flatOut, peak: true).text == "[shouting] DOWN THE STRETCH.")
         #expect(try sent("eleven_v4_turbo", .flatOut, peak: false).text == "[excited] Down the stretch.")
         #expect(try sent("eleven_flash_v2_5", .flatOut, peak: true).text == "Down the stretch.")
         // A different delivery is a different recording.

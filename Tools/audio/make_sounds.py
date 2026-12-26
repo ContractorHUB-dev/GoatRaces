@@ -10,8 +10,9 @@ the roar at the finish. The synthesised set needs numpy and scipy.
 
 The bugle call before the off (fanfare.wav) is not made here. It is a real recording of "First
 Call", the call to the post: see Tools/audio/SOURCES.md.
-The --service set needs ffmpeg to turn what comes back into WAV; it has not been run against the
-live service from this repository, so listen to what it makes before shipping it.
+The --service set needs ffmpeg to turn what comes back into WAV, and a key that is allowed to
+make sound effects. The sounds in the app were made from these prompts (see SOURCES.md for what
+was done to them afterwards); every run makes different ones, so listen before shipping.
 """
 import json, os, subprocess, sys, tempfile, urllib.request, wave
 import numpy as np
@@ -155,14 +156,13 @@ def from_service():
     if not key:
         sys.exit("Set ELEVENLABS_API_KEY in the environment first.")
     wanted = (
-        ("bell", "A racetrack starting bell rings rapidly as the starting gates fly open", 2, False),
-        ("hooves", "Many hooves galloping fast on packed sand, steady thundering rhythm, no voices, no music", 4, True),
-        ("crowd", "An excited racetrack crowd cheering and shouting during a race, no announcer, no music", 10, True),
-        ("roar", "A big crowd erupts in cheers, whistles and applause at the finish of a race", 7, False),
+        ("bell", "An old electric school fire alarm bell, a hammer striking a metal gong very fast in one long unbroken loud ring, close up, no voices, no music", 3, False),
+        ("hooves", "Many horses galloping at full speed on a dirt track, close, thundering hooves in a steady rhythm, no voices, no music", 6, True),
+        ("crowd", "A large excited crowd in a racetrack grandstand cheering and shouting during a race, a constant roar of many voices, no announcer, no music", 15, True),
+        ("roar", "A huge crowd erupts into a roar of cheering, whistles and applause as the winner crosses the finish line", 8, False),
     )
     for name, prompt, seconds, loop in wanted:
-        body = json.dumps({"text": prompt, "duration_seconds": seconds, "prompt_influence": 0.5, "loop": loop,
-                           "model_id": "eleven_text_to_sound_v3"}).encode()
+        body = json.dumps({"text": prompt, "duration_seconds": seconds, "prompt_influence": 0.5, "loop": loop}).encode()
         request = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation?output_format=mp3_44100_128", data=body,
                                          headers={"xi-api-key": key, "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=120) as response, tempfile.NamedTemporaryFile(suffix=".mp3") as mp3:
