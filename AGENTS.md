@@ -98,6 +98,10 @@ xcodebuild -project GoatRaces.xcodeproj -scheme GoatRaces \
 ```
 
 - `xcodebuild` is the authority. Editor (SourceKit) diagnostics are often stale here.
+- The `app` check on pull requests builds with the Xcode on GitHub's Macs, which is older than
+  the one the app is developed with (26.6 against 27.3 when this was written). Code has to
+  compile on both: write out initializers for structs with private properties, and break long
+  one-line expressions into typed steps.
 - Do not edit Swift sources while an `xcodebuild` is running.
 - Never run `sudo xcode-select -s`.
 - A release is: bump `CURRENT_PROJECT_VERSION` (six occurrences in the project file), archive for
