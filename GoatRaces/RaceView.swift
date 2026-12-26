@@ -286,6 +286,7 @@ struct RaceView: View {
             waited += 1
         }
         withAnimation(.easeOut(duration: 0.5)) { sceneReady = true }
+        audio.gather()   // the crowd is in before the bell
         // The call to the post was sounded on the start screen. Here the field is in the gate:
         // the caller picks one out and says they are set, then the count, the bell, and they are off.
         if intro.isEmpty {

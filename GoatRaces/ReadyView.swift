@@ -63,10 +63,6 @@ struct ReadyView: View {
                     .tracking(4)
                     .foregroundStyle(Theme.textPrimary)
                     .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
-                Text(Theme.venueTagline)
-                    .font(.system(size: big ? 30 : 26, weight: .medium, design: .rounded))
-                    .foregroundStyle(Theme.textMuted)
-                    .padding(.leading, 6)
             }
         }
     }

@@ -1416,6 +1416,21 @@ struct HouseRulesTests {
         #expect(room.fixedWinner == nil)
     }
 
+    @Test func theCrowdIsThereFromTheGateAndBuildsToTheWire() {
+        // In before the bell, up with it for the break, then never quieter than it was in the gate.
+        #expect(RaceAudio.gateCrowd >= 0.2)
+        #expect(RaceAudio.crowd(run: 0, elapsed: 0) >= 0.5)
+        #expect(RaceAudio.crowd(run: 0, elapsed: 0) > RaceAudio.crowd(run: 0.08, elapsed: 6))
+        var last = 0.0
+        for step in 0...40 {
+            let run = 0.1 + 0.9 * Double(step) / 40
+            let level = RaceAudio.crowd(run: run, elapsed: 8 + 80 * run)
+            #expect(level >= last && level >= 0.3 && level <= 1)
+            last = level
+        }
+        #expect(RaceAudio.crowd(run: 1, elapsed: 90) == 1 && RaceAudio.crowd(run: 0.5, elapsed: 45) < 0.5)
+    }
+
     @Test func theStaffPageHasANextRaceCard() {
         #expect(PlayerWebPage.html.contains("Next race soon"))
         let page = SettingsWebPage.html

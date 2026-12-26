@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Between races, when the house calls each one by hand: the venue's logo and the name of the
-/// night, and nothing to pick yet. A click on the remote (or Start on the staff page) calls the
+/// night, nothing else, and nothing to pick yet. A click on the remote (or Start on the staff page) calls the
 /// next race to the post.
 struct IdleView: View {
     let onStart: () -> Void
@@ -21,9 +21,6 @@ struct IdleView: View {
                     .shadow(color: .black.opacity(0.5), radius: 14, y: 10)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                Text(Theme.venueTagline)
-                    .font(.system(size: 34, weight: .medium, design: .rounded))
-                    .foregroundStyle(Theme.textMuted)
             }
             .padding(.horizontal, 100)
             .padding(.bottom, 60)

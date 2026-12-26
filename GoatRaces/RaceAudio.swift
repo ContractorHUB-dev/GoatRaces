@@ -150,8 +150,32 @@ final class RaceAudio: NSObject {
         if settings.sounds {
             play("bell", volume: 1.0)
             loop("hooves", volume: 0.2)
-            loop("crowd", volume: 0.1)
+            // The crowd is already there (`gather`); it goes up with the bell.
+            if let crowd = loops["crowd"] {
+                crowd.setVolume(master * Float(Self.crowd(run: 0, elapsed: 0)), fadeDuration: 0.3)
+            } else {
+                loop("crowd", volume: Float(Self.crowd(run: 0, elapsed: 0)))
+            }
         }
+    }
+
+    /// The field is in the gate: the crowd is in and buzzing before the bell.
+    func gather() {
+        if settings.sounds, loops["crowd"] == nil { loop("crowd", volume: Float(Self.gateCrowd)) }
+    }
+
+    /// How loud the crowd is while the field stands in the gate.
+    nonisolated static let gateCrowd = 0.32
+
+    /// How loud the crowd is (0 to 1), `run` of the way down the course and `elapsed` seconds
+    /// after the off. It cheers the break, settles into a steady noise, builds all the way down
+    /// the course, comes to its feet in the stretch, and in the last furlong is as loud as it gets.
+    nonisolated static func crowd(run: Double, elapsed: Double) -> Double {
+        let run = min(max(run, 0), 1)
+        let breakaway = min(max(1 - elapsed / 5, 0), 1)
+        let stretch = min(max((run - 0.74) / 0.2, 0), 1)
+        let wire = min(max((run - 0.88) / 0.1, 0), 1)
+        return min(1, 0.42 + 0.28 * breakaway + 0.18 * pow(run, 1.5) + 0.22 * stretch + 0.18 * wire)
     }
 
     /// Call this as the race runs. Says whatever is due, keeps the crowd in step with the race,
@@ -183,13 +207,11 @@ final class RaceAudio: NSObject {
         let speaking = Date() < voiceBusyUntil
         let wasBusyUntil = voiceBusyUntil
         if settings.sounds {
-            // The crowd builds all the way down the course, comes to its feet in the stretch, and
-            // ducks under the caller, who by then is shouting over it.
+            // The crowd follows the race (`crowd`), and ducks under the caller, less so in the
+            // stretch, where he is shouting over it.
             let run = min(max(progress, 0), 1)
             let stretch = min(max((run - 0.74) / 0.2, 0), 1)
-            // ...and in the last furlong it is as loud as it gets.
-            let wire = min(max((run - 0.88) / 0.1, 0), 1)
-            let swell = Float(0.10 + 0.30 * pow(run, 1.5) + 0.26 * stretch + 0.24 * wire)
+            let swell = Float(Self.crowd(run: run, elapsed: elapsed))
             loops["crowd"]?.setVolume(master * swell * (speaking ? 0.6 + 0.15 * Float(stretch) : 1), fadeDuration: 0.25)
             loops["hooves"]?.setVolume(master * 0.2 * (speaking ? 0.7 : 1), fadeDuration: 0.25)
         }

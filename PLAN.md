@@ -588,4 +588,8 @@ left, **Fix this race for**, and one button that does the next thing: **Call to 
 - The race is still decided only at the off, after picks close. The lines said in the gate
   (`RaceCallScript.intro`) cover the moment the race's first recordings are being fetched.
 - The bell (`RaceAudio.off`) plays at full volume on the caller's "And they're off".
+- The crowd is in before the bell (`RaceAudio.gather`, when the race screen opens), goes up for
+  the break and never drops below that gate level again (`RaceAudio.crowd`).
+- The logo and start screens show the logo and the event's name only; the venue's tagline
+  ("kind of place, town") is for the page guests pick from.
 
