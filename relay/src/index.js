@@ -29,6 +29,9 @@ const MAX_WAITING = 96;
 const CLOSE_REPLACED = 4000;
 const CLOSE_NO_ANSWER = 4001;
 
+/** Where a certificate authority looks, to see that a venue's own domain really leads here. */
+const CERTIFICATE_PATHS = ["/.well-known/acme-challenge/", "/.well-known/pki-validation/"];
+
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH"]);
 /** What a phone sent that the TV gets to see. */
 const HEADERS_DOWN = ["x-player", "x-access-code", "content-type"];
@@ -45,6 +48,14 @@ const HEADERS_UP = new Set([
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // On a venue's own domain (goats.example.com), Cloudflare gets that name's certificate by
+    // answering a question asked under these paths. The answer is Cloudflare's to give, so the
+    // request goes on past this Worker; it is never the TV's business.
+    if (CERTIFICATE_PATHS.some((path) => url.pathname.startsWith(path))) {
+      return borrowed(url.hostname) ? sorry(url.pathname, 404, "Nothing here.") : fetch(request);
+    }
+
     const venue = env.VENUE.getByName(url.hostname.toLowerCase());
 
     if (url.pathname === "/_tv") {
@@ -269,6 +280,12 @@ async function read(request) {
     at += part.length;
   }
   return whole;
+}
+
+/** An address whose certificate isn't this Worker's concern: workers.dev, or a local rehearsal. */
+function borrowed(hostname) {
+  const name = hostname.toLowerCase();
+  return name.endsWith(".workers.dev") || name === "localhost" || /^[0-9.]+$/.test(name) || name.includes(":");
 }
 
 function bearer(request) {

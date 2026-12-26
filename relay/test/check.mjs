@@ -160,6 +160,9 @@ await check("the relay's own paths and odd methods never reach the TV", async ()
   const before = first.seen.length;
   assert.equal((await fetch(`${base}/_anything`)).status, 404);
   assert.equal((await fetch(`${base}/api/settings`, { method: "DELETE" })).status, 405);
+  // Certificate questions are Cloudflare's to answer on a venue's own domain; here, nobody's.
+  assert.equal((await fetch(`${base}/.well-known/acme-challenge/token`)).status, 404);
+  assert.equal((await fetch(`${base}/.well-known/pki-validation/file.txt`)).status, 404);
   assert.equal(first.seen.length, before);
 });
 

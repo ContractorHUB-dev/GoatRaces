@@ -4,10 +4,12 @@
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
 
-  // One address is one venue. On workers.dev that is the single address this Worker is given;
-  // add a venue by adding a custom domain (a "routes" entry with "custom_domain": true).
+  // One address is one venue. On workers.dev that is the single address this Worker is given.
+  // A venue's own domain is a custom hostname on the contractorhub.app zone plus a route for
+  // that one name here (see README, "A venue's own domain").
   "workers_dev": true,
   "preview_urls": false,
+  "routes": [{ "pattern": "goats.boonstreetmarket.com/*", "zone_name": "contractorhub.app" }],
 
   "durable_objects": {
     "bindings": [{ "name": "VENUE", "class_name": "Venue" }]

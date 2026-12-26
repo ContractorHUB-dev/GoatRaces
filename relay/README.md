@@ -59,8 +59,11 @@ The launch argument sets the public address for that launch only. Phones (or `cu
 
 One address (hostname) is one venue.
 
-Deployed now: `goat-races-relay.spring-sea-e5a7.workers.dev`, with `CLAIM_GENERATION` 2 and no
-Apple TV paired yet (generation 1 was used up by a test from the simulator).
+Deployed now, with `CLAIM_GENERATION` 2:
+
+- `goat-races-relay.spring-sea-e5a7.workers.dev`
+- `goats.boonstreetmarket.com`, a custom hostname on the `contractorhub.app` zone (see "A venue's
+  own domain" below). It works once the venue's DNS has `goats` CNAME `relay.contractorhub.app`.
 
 ```sh
 cd relay
@@ -72,17 +75,35 @@ That gives the Worker one address, `goat-races-relay.<your-subdomain>.workers.de
 one venue. On the Apple TV: Back Office > Change settings from a phone > Guests on another
 network > Public address, and type it in. **Connection** should say **Connected**.
 
-For a nicer address, or a second venue, add a custom domain on a zone in the same Cloudflare
-account and deploy again:
+Each hostname is its own venue with its own Apple TV.
 
-```jsonc
-"routes": [
-  { "pattern": "goats.example.com", "custom_domain": true }
-]
-```
+### A venue's own domain
 
-Cloudflare creates the DNS record and certificate. Each hostname is its own venue with its own
-Apple TV.
+A venue's domain is usually not in this Cloudflare account (Boon Street Market's is at Wix), and
+a plain CNAME to the workers.dev address does not work. It is done with Cloudflare's custom
+hostnames (Cloudflare for SaaS), which is switched on for the `contractorhub.app` zone:
+
+1. Once, already done: a proxied DNS record `relay.contractorhub.app` (`AAAA 100::`, no server
+   behind it) for venues to point at.
+2. Per venue, on the `contractorhub.app` zone: add the venue's name (`goats.example.com`) under
+   SSL/TLS > Custom Hostnames, and add a Worker route for that name only, as in `wrangler.jsonc`:
+
+   ```jsonc
+   "routes": [
+     { "pattern": "goats.example.com/*", "zone_name": "contractorhub.app" }
+   ]
+   ```
+
+3. The venue adds one record at its own DNS provider: `goats` CNAME `relay.contractorhub.app`.
+   Cloudflare then issues the certificate by itself, usually within minutes. The Worker lets
+   that check (`/.well-known/acme-challenge/`, `/.well-known/pki-validation/`) pass through.
+
+Keep the route to the one hostname. A catch-all route on that zone would send ContractorHUB's
+own traffic to this Worker; and without the route, the venue's traffic would reach
+ContractorHUB's server.
+
+A domain that *is* in this Cloudflare account is simpler: a `routes` entry with
+`{ "pattern": "goats.example.com", "custom_domain": true }` and a deploy.
 
 ## Pairing
 
