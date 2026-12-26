@@ -62,13 +62,26 @@ struct ReadyView: View {
         let big = joinURL == nil
         return HStack(spacing: big ? 48 : 40) {
             BrandLogo(size: big ? 250 : 190)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Theme.eventName.uppercased())
-                    .font(Theme.brand(big ? 214 : 164))
-                    .tracking(4)
-                    .foregroundStyle(Theme.textPrimary)
-                    .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
+            Group {
+                if big {
+                    Text(Theme.eventName.uppercased())
+                        .font(Theme.brand(214))
+                        .tracking(4)
+                } else {
+                    VStack(spacing: 0) {
+                        Text("SCAN QR CODE NOW")
+                            .foregroundStyle(Theme.accent)
+                        Text("TO PICK YOUR GOAT IN THE NEXT RACE")
+                    }
+                    .font(Theme.brand(78))
+                    .tracking(2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxHeight: 190)
+                }
             }
+            .foregroundStyle(Theme.textPrimary)
+            .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
         }
     }
 
@@ -90,6 +103,13 @@ struct ReadyView: View {
                     .foregroundStyle(Theme.accent)
                     .fixedSize()
                 ForEach(Array(steps.enumerated()), id: \.offset) { step($0.offset + 1, $0.element) }
+                if needsWifi {
+                    Text(wifiName.isEmpty ? "Bar Wi-Fi only" : "Wi-Fi: \(wifiName)")
+                        .font(.system(size: 24, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
                 Text(kind != .win ? (rules.prizesPerRace == 0 ? "Get them right and the coupon is on your phone."
                                      : "Get them right and you're in the draw for the prize.")
                      : rules.prizesPerRace == 0 ? "If it wins, the coupon is on your phone."
@@ -129,11 +149,9 @@ struct ReadyView: View {
         return RaceSettings.tiers(kind, prize: show.prizeHeadline, lesser: show.lesserPrizes).filter { $0.right < kind.places }
     }
 
-    /// What a guest does, in order. Joining the Wi-Fi comes first only where phones have to be
-    /// on the TV's own network to reach it.
+    /// Scanning is always the first numbered step.
     private var steps: [String] {
         var list: [String] = []
-        if needsWifi { list.append(wifiName.isEmpty ? "Join the bar's Wi-Fi" : "Join Wi-Fi: \(wifiName)") }
         list.append(rules.entry != .either && rules.signupOnPhones == .required ? "Scan the code and sign up" : "Scan the code")
         list.append(rules.entry == .code ? "Enter the code from your server"
                     : rules.entry == .either ? "Sign up free, or use a code from the bar" : pickStep)

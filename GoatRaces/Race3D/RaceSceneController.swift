@@ -116,8 +116,9 @@ final class RaceSceneController: NSObject, SCNSceneRendererDelegate {
         config = result.config
         self.lineup = lineup
         trackLength = RaceLayout.courseLength
+        let show = SettingsStore.shared.settings
         timeline = RaceTimeline(result: result, courseLength: Double(RaceLayout.courseLength),
-                                seconds: SettingsStore.shared.settings.rules.raceSeconds)
+                                seconds: show.rules.raceSeconds, comebackFinish: show.comebackFinish)
         winner = result.winnerIndex
         latest = Snapshot(distances: Array(repeating: 0, count: result.config.goatCount))
         xs = Array(repeating: -GoatNode.noseOffset, count: result.config.goatCount)

@@ -744,3 +744,18 @@ watching.
 - If the box is open when staff scan the coupon, or it runs out, the box closes by itself.
 
 Not built: a house rule to switch the button off for venues that only want staff to redeem.
+
+## QR start screen
+
+When a QR code is available, the headline invites guests to scan now and pick a goat in the
+next race. Scanning is step 1 in all entry modes with a QR code. Local links show the network
+as an unnumbered note. Public links omit it. Without a QR code the event name stays in place.
+
+## Comeback finish
+
+The admin web page alone offers this option under The show. Older settings default to off.
+The 3D scene reads it once at race start. RaceTimeline eases the eventual winner back to at
+least two lengths behind the leading rival, then releases it over the last 12% of race time
+(up to ten seconds). The caller and leaderboard use the same positions. Rolls, finish
+distances, official placings and prizes are unchanged. The guest and bartender responses
+omit the preference.

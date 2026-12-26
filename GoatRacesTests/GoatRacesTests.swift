@@ -106,7 +106,7 @@ struct RaceEngineTests {
     }
 }
 
-/// The continuous race shown on screen must never contradict the dice.
+/// The finish must match the dice even when the presentation changes.
 struct RaceTimelineTests {
 
     private func timelines() -> [(RaceResult, RaceTimeline)] {
@@ -114,6 +114,34 @@ struct RaceTimelineTests {
             var rng = SeededRNG(seed: UInt64(seed) &* 7919)
             let result = RaceEngine(config: .standard).simulate(rng: &rng)
             return (result, RaceTimeline(result: result, courseLength: 240))
+        }
+    }
+
+    @Test func comebackTrailsLateAndPreservesTheEntireFinish() {
+        for count in [4, 8, 12] {
+            for seed in 1...12 {
+                var rng = SeededRNG(seed: UInt64(seed))
+                let config = RaceConfig(goatCount: count)
+                let result = RaceEngine(config: config).simulate(rng: &rng)
+                for seconds in [20, 0, 300] {
+                    let plain = RaceTimeline(result: result, courseLength: 240, seconds: seconds)
+                    let show = RaceTimeline(result: result, courseLength: 240, seconds: seconds, comebackFinish: true)
+                    let winner = result.winnerIndex
+                    let late = show.distances(at: show.duration * 0.85)
+                    let lead = late.max() ?? 0
+                    #expect(lead - late[winner] >= 3.999)
+                    #expect(show.duration == plain.duration)
+                    #expect(show.standings() == plain.standings())
+                    #expect(show.distances(at: show.duration) == plain.distances(at: plain.duration))
+                    var previous = 0.0
+                    for tick in 1..<200 {
+                        let time = show.duration * Double(tick) / 200
+                        let distance = show.distance(of: winner, at: time)
+                        #expect(distance >= previous && distance < 240)
+                        previous = distance
+                    }
+                }
+            }
         }
     }
 
@@ -537,6 +565,35 @@ struct SettingsAPITests {
         var headers = ["host": "tv"]
         if let code { headers["x-access-code"] = code }
         return HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8))
+    }
+
+    @Test func comebackIsAnAdminOnlyPreference() throws {
+        try withStore { store, api in
+            let old = try JSONDecoder().decode(RaceSettings.self, from: Data("{}".utf8))
+            #expect(!old.comebackFinish)
+            let enable = #"{"comebackFinish":true}"#
+            let guest = request("PATCH", body: enable)
+            #expect(api.respond(to: guest, from: "guest").status == 401)
+            let bartender = request("PATCH", code: store.staffCode, body: enable)
+            #expect(api.respond(to: bartender, from: "bar").status == 403)
+            #expect(!store.settings.comebackFinish)
+            let admin = request("PATCH", code: store.accessCode, body: enable)
+            #expect(api.respond(to: admin, from: "admin").status == 200)
+            #expect(store.settings.comebackFinish)
+            let data = try JSONEncoder().encode(store.settings)
+            let saved = try JSONDecoder().decode(RaceSettings.self, from: data).sanitized()
+            #expect(saved.comebackFinish)
+            let bypass = request("PATCH", "/api/night", code: store.staffCode, body: #"{"comebackFinish":false}"#)
+            _ = api.respond(to: bypass, from: "bar")
+            #expect(store.settings.comebackFinish)
+            for path in ["/api/night", "/api/race", "/api/game"] {
+                let get = request("GET", path, code: path == "/api/game" ? nil : store.staffCode)
+                let response = api.respond(to: get, from: "phone")
+                #expect(response.status == 200)
+                #expect(!String(decoding: response.body, as: UTF8.self).contains("comebackFinish"))
+            }
+            #expect(SettingsWebPage.html.contains("id=\"comebackFinish\""))
+        }
     }
 
     @Test func aRequestIsReadOnlyOnceAllOfItHasArrived() {
