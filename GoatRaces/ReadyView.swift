@@ -105,8 +105,9 @@ struct ReadyView: View {
                 ForEach(Array(steps.enumerated()), id: \.offset) { step($0.offset + 1, $0.element) }
                 if needsWifi {
                     Text(wifiName.isEmpty ? "Bar Wi-Fi only" : "Wi-Fi: \(wifiName)")
-                        .font(.system(size: 24, weight: .medium, design: .rounded))
-                        .foregroundStyle(Theme.textMuted)
+                        // Read from across a bar, and needed: off this network the code leads nowhere.
+                        .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
