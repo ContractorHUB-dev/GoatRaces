@@ -60,13 +60,26 @@ Otherwise the screen saver covers the screen between races.
 ### Connect your phone as the staff remote
 
 1. On the logo screen or the start screen, press **Play/Pause** on the Apple TV remote. This opens the **Back Office**.
-2. Choose **Change settings from a phone**. The TV shows a QR code, a web address ending in
-   `/office`, and a six-digit **access code**.
-3. Scan that QR code with your phone's camera (your phone must be on the bar's Wi-Fi).
-4. Type the access code. Your phone now shows the staff page and stays signed in.
+2. Choose **Change settings from a phone**. The TV shows a web address ending in `/office` and
+   two ways in, each with its own QR code and six-digit code:
 
-Keep the access code to staff. Anyone with it can change settings, see the guest list and redeem
-coupons. To sign every staff phone out, choose **New access code** on that same TV screen.
+   | Code | For | What it opens |
+   |---|---|---|
+   | **Bartender** | Whoever runs the night | The **Next race** card (goats, length, time to pick, prize, jokes, dice, fix, and the Call/Start button) and **Coupons to redeem**. Nothing else. |
+   | **Admin** | Owner or manager | Everything: the above plus the venue, the cast, rigging, house rules, the guest list, the caller, profiles and reset. |
+
+3. Scan the QR code you want with your phone's camera (your phone must be on the bar's Wi-Fi),
+   or open the address and type the code. Your phone stays signed in.
+4. To switch a phone from one to the other, scroll to the bottom of the staff page and choose
+   **Forget the code on this phone**, then sign in with the other code.
+
+Give bartenders the bartender code only. With it a phone cannot see the guest list, change who
+is rigged from race to race, type a new prize (it picks from your saved prizes) or change any
+other setting. To sign phones out, choose **New bartender code** or **New admin code** on that
+same TV screen.
+
+Whoever holds the Apple TV remote can open the Back Office on the TV, which has every setting
+and shows both codes. Keep the remote with a manager; bartenders do not need it to run races.
 
 ---
 
@@ -125,6 +138,22 @@ the things that change from race to race: how many goats, how long it runs, how 
 the caller tells jokes (switch **Jokes and roasts in the call** off for a straight race call),
 whether the dice rolls are shown, and **Fix this race for**, which makes one goat win this race only.
 It also shows how many picks are in. You never need the Apple TV remote between races.
+
+**Winner by the picks** decides the race by how many phones picked each goat, counted at the
+moment the race goes off:
+
+| Setting | Who wins |
+|---|---|
+| Off | The dice (or your odds under Rig the goats) |
+| Fewest picks wins | The goat the fewest phones picked: the fewest prizes to hand out |
+| Most picks wins | The crowd favourite: the most winners in the room |
+| Middle of the pack wins | The goat in the middle on picks |
+
+Only goats somebody picked are counted, so somebody always wins. A tie is split by chance, and
+if nobody picked, the dice decide. While it is on, guests' phones stop showing how many picks
+each goat has, so nobody can play to it; the staff page shows you "Picks so far". It stays on
+until you turn it off, it outranks the odds under Rig the goats, and a goat chosen under
+**Fix this race for** still comes first for that one race.
 
 - A fixed race covers the numbers on the TV and on phones until the start, so nobody (staff
   included) can pick the fixed goat on purpose. The next race is straight again.

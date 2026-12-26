@@ -11,15 +11,19 @@ import UIKit
 //   GET   /api/game       the race as that phone should see it (send the phone's id as `X-Player`)
 //   POST  /api/pick       { "round": 12, "number": 3 }
 //
-// For staff (every call needs the six-digit code shown on the TV, as an `X-Access-Code` header):
+// For staff (every call needs a six-digit code shown on the TV, as an `X-Access-Code` header).
+// There are two codes. The admin code opens everything below. The bartender code opens only the
+// calls marked (b): running the night, not running the place.
+//   GET   /api/night          (b) { "role": "admin" | "bartender", ...the next race's settings and their choices }
+//   PATCH /api/night          (b) any of { "goats", "raceSeconds", "pickMinutes", "prize", "heckling", "showDice", "byPicks" }
 //   GET   /office                 the Back Office form (asks for the code, then talks to the API)
 //   GET   /api/settings           { "settings": {...}, "catalog": {...} }
 //   PUT   /api/settings           replace the settings with the JSON body
 //   PATCH /api/settings           change only the top-level keys in the JSON body
-//   GET   /api/coupons            coupons still to be redeemed
-//   POST  /api/coupons/redeem     { "code": "K7WQ2M" }
-//   GET   /api/race               the race on the TV now: where it is, who is running, how many picks
-//   POST  /api/race               { "action": "start" | "ready" } or { "action": "fix", "goat": "Name" | null }
+//   GET   /api/coupons        (b) coupons still to be redeemed
+//   POST  /api/coupons/redeem (b) { "code": "K7WQ2M" }
+//   GET   /api/race           (b) the race on the TV now: where it is, who is running, how many picks
+//   POST  /api/race           (b) { "action": "start" | "ready" } or { "action": "fix", "goat": "Name" | null }
 //                                 start: calls the race to the post; once it is called, sends them off now
 //
 // It is plain HTTP on the local network: fine for goat names, not for anything that matters.
@@ -211,15 +215,23 @@ final class SettingsAPI {
             store.settings = RaceSettings.newVenue(named: name)
             return current()
         case "/api/coupons":
-            if let refusal = refuse(request, from: client, now: now) { return refusal }
+            if let refusal = refuse(request, from: client, now: now, bartender: true) { return refusal }
             guard request.method == "GET" else { return .error(405, "Use GET.") }
             return .json(["coupons": room.unredeemed.map { StaffCoupon($0) }])
         case "/api/coupons/redeem":
-            if let refusal = refuse(request, from: client, now: now) { return refusal }
+            if let refusal = refuse(request, from: client, now: now, bartender: true) { return refusal }
             guard request.method == "POST" else { return .error(405, "Use POST.") }
             return redeem(request, now: now)
+        case "/api/night":
+            if let refusal = refuse(request, from: client, now: now, bartender: true) { return refusal }
+            let role = Self.matches(request.headers["x-access-code"] ?? "", store.accessCode) ? Role.admin : .bartender
+            switch request.method {
+            case "GET": return .json(Night(store.settings, role: role))
+            case "PATCH", "POST": return changeNight(request, role: role)
+            default: return .error(405, "Use GET or PATCH.")
+            }
         case "/api/race":
-            if let refusal = refuse(request, from: client, now: now) { return refusal }
+            if let refusal = refuse(request, from: client, now: now, bartender: true) { return refusal }
             switch request.method {
             case "GET": return .json(StaffRace(room, settings: store.settings, now: now))
             case "POST": return race(request, now: now)
@@ -238,7 +250,12 @@ final class SettingsAPI {
         }
     }
 
-    private func refuse(_ request: HTTPRequest, from client: String, now: Date) -> HTTPResponse? {
+    /// Who a code lets in as.
+    enum Role: String { case admin, bartender }
+
+    /// Nil if the request carries a code that may make this call: the admin code always, the
+    /// bartender code only where `bartender` says so.
+    private func refuse(_ request: HTTPRequest, from client: String, now: Date, bartender: Bool = false) -> HTTPResponse? {
         if limiter.isLocked(client, now: now) {
             var response = HTTPResponse.error(429, "Too many wrong codes. Wait a minute.")
             response.extraHeaders.append(("Retry-After", "60"))
@@ -247,11 +264,83 @@ final class SettingsAPI {
         guard let offered = request.headers["x-access-code"], !offered.isEmpty else {
             return .error(401, "Send the access code shown on the TV as an X-Access-Code header.")
         }
-        guard Self.matches(offered, store.accessCode) else {
+        // Both are compared every time, so the time taken does not say which kind of code it nearly was.
+        let admin = Self.matches(offered, store.accessCode), staff = Self.matches(offered, store.staffCode)
+        if admin { return nil }
+        guard staff else {
             limiter.recordFailure(client, now: now)
             return .error(401, "Wrong access code.")
         }
-        return nil
+        return bartender ? nil : .error(403, "That is the bartender code: it runs the races. This needs the admin code.")
+    }
+
+    /// The handful of settings that change from one race to the next, and what each can be set
+    /// to. It is all a bartender's phone is told about the settings.
+    private struct Night: Encodable {
+        struct Number: Encodable { let id: Int; let name: String }
+        struct Choice: Encodable { let id: String; let name: String }
+        let role: String
+        let event: String
+        let goats: Int, raceSeconds: Int, pickMinutes: Int, raceEveryMinutes: Int
+        let prize: String
+        let heckling: Bool, showDice: Bool
+        let byPicks: String
+        let prizes: [String]
+        let fields: [Number], lengths: [Number], pickTimes: [Number]
+        let pickFixes: [Choice]
+
+        init(_ settings: RaceSettings, role: Role) {
+            self.role = role.rawValue
+            event = settings.venue.event
+            goats = settings.rules.goats
+            raceSeconds = settings.rules.raceSeconds
+            pickMinutes = settings.rules.pickMinutes
+            raceEveryMinutes = settings.rules.raceEveryMinutes
+            prize = settings.prizeHeadline
+            heckling = settings.heckling
+            showDice = settings.showDice
+            byPicks = settings.byPicks.rawValue
+            pickFixes = RaceSettings.PickFix.allCases.map { Choice(id: $0.rawValue, name: $0 == .none ? "Off: leave it to the dice" : $0.label) }
+            prizes = settings.prizeChoices
+            fields = HouseRules.goatChoices.map { Number(id: $0, name: "\($0)") }
+            lengths = HouseRules.lengthChoices.map { Number(id: $0, name: HouseRules.lengthLabel($0)) }
+            pickTimes = HouseRules.pickChoices.map { Number(id: $0, name: HouseRules.pickLabel($0)) }
+        }
+    }
+
+    /// Changes some of the next race's settings, each to one of the choices on offer: a
+    /// bartender picks from the house's list, and cannot add to it.
+    private func changeNight(_ request: HTTPRequest, role: Role) -> HTTPResponse {
+        struct Change: Decodable { let goats: Int?; let raceSeconds: Int?; let pickMinutes: Int?; let prize: String?; let heckling: Bool?; let showDice: Bool?; let byPicks: String? }
+        guard let change = try? JSONDecoder().decode(Change.self, from: request.body) else { return .error(400, "Send a JSON object.") }
+        var next = store.settings
+        if let goats = change.goats {
+            guard HouseRules.goatChoices.contains(goats) else { return .error(400, "A race has \(HouseRules.goatChoices.first ?? 4) to \(HouseRules.goatChoices.last ?? 12) goats.") }
+            next.rules.goats = goats
+        }
+        if let seconds = change.raceSeconds {
+            guard HouseRules.lengthChoices.contains(seconds) else { return .error(400, "Pick one of the race lengths on the list.") }
+            next.rules.raceSeconds = seconds
+        }
+        if let minutes = change.pickMinutes {
+            guard HouseRules.pickChoices.contains(minutes) else { return .error(400, "Pick one of the picking times on the list.") }
+            next.rules.pickMinutes = minutes
+        }
+        if let prize = change.prize {
+            guard let saved = next.prizeChoices.first(where: { $0.caseInsensitiveCompare(prize) == .orderedSame }) else {
+                return .error(400, "Pick one of the saved prizes.")
+            }
+            next.choosePrize(saved)
+        }
+        if let heckling = change.heckling { next.heckling = heckling }
+        if let showDice = change.showDice { next.showDice = showDice }
+        if let wanted = change.byPicks {
+            guard let rule = RaceSettings.PickFix(rawValue: wanted) else { return .error(400, "Pick one of the ways on the list.") }
+            next.byPicks = rule
+        }
+        next = next.sanitized()
+        if next != store.settings { store.settings = next }
+        return .json(Night(store.settings, role: role))
     }
 
     /// Compares every character, so the time taken says nothing about how close a guess was.
@@ -307,7 +396,9 @@ final class SettingsAPI {
             round: room.round, phase: "open", numbersHidden: hidden,
             goats: !playing ? [] : room.goats.map { goat in
                 GameView.GoatView(number: goat.number, name: hidden ? nil : goat.name, tagline: hidden ? nil : goat.tagline,
-                                  color: Theme.goatHex[(goat.number - 1) % Theme.goatHex.count], backers: room.backers(of: goat.number))
+                                  color: Theme.goatHex[(goat.number - 1) % Theme.goatHex.count],
+                                  // When the picks decide the race, how they stand is not for guests to play to.
+                                  backers: settings.byPicks == .none ? room.backers(of: goat.number) : nil)
             },
             players: room.picks.count,
             pick: playing ? player.flatMap { room.picks[$0] } : nil,
@@ -405,7 +496,7 @@ final class SettingsAPI {
     }
 
     private struct GameView: Encodable {
-        struct GoatView: Encodable { let number: Int; let name: String?; let tagline: String?; let color: String; let backers: Int }
+        struct GoatView: Encodable { let number: Int; let name: String?; let tagline: String?; let color: String; let backers: Int? }
 
         let venue: String
         let event: String
@@ -479,8 +570,10 @@ final class SettingsAPI {
 
     /// The race on the TV, as staff see it. Unlike a guest's view it says which goat is fixed.
     private struct StaffRace: Encodable {
-        struct Runner: Encodable { let number: Int?, name: String, who: String }
+        struct Runner: Encodable { let number: Int?, name: String, who: String, picks: Int? }
         let phase: String, round: Int, picks: Int
+        /// How the picks decide the winner, in words, if they do.
+        let byPicks: String?
         let goats: [Runner]
         let numbersHidden: Bool
         let fixed: String?
@@ -497,7 +590,9 @@ final class SettingsAPI {
             let hidden = (room.phase == .open || room.phase == .idle) && (standingRig || room.fixedWinner != nil)
             numbersHidden = hidden
             startsIn = room.phase == .open ? room.startsAt.map { max(0, Int($0.timeIntervalSince(now).rounded(.up))) } : nil
-            goats = room.goats.map { Runner(number: hidden ? nil : $0.number, name: $0.name, who: $0.character.name) }
+            // With numbers covered, a count would say which number a goat carries.
+            goats = room.goats.map { Runner(number: hidden ? nil : $0.number, name: $0.name, who: $0.character.name, picks: hidden ? nil : room.backers(of: $0.number)) }
+            byPicks = settings.byPicks == .none ? nil : settings.byPicks.label
             fixed = room.fixedWinner
             asked = room.waiting(now: now).map { $0 == .start ? "start" : "ready" }
             switch room.phase {
@@ -530,6 +625,7 @@ final class SettingsAPI {
         struct Limits: Encodable { let cast: Int; let who: Int; let name: Int; let tagline: Int; let line: Int; let prize: Int }
 
         let odds: [Choice]
+        let pickFixes: [Choice]
         let costumes: [Choice]
         let gaits: [Choice]
         let moments: [Choice]
@@ -573,6 +669,7 @@ final class SettingsAPI {
         static func current(for settings: RaceSettings) -> Catalog {
             Catalog(
                 odds: RaceSettings.Odds.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
+                pickFixes: RaceSettings.PickFix.allCases.map { Choice(id: $0.rawValue, name: $0 == .none ? "Off: leave it to the dice" : $0.label) },
                 costumes: GoatCharacter.Costume.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 gaits: GoatCharacter.Gait.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 moments: RaceCommentary.Moment.allCases.map { Choice(id: $0.rawValue, name: $0.label) },

@@ -1431,6 +1431,200 @@ struct HouseRulesTests {
         #expect(RaceAudio.crowd(run: 1, elapsed: 90) == 1 && RaceAudio.crowd(run: 0.5, elapsed: 45) < 0.5)
     }
 
+    @Test func thePicksCanDecideTheWinner() throws {
+        var rng = SystemRandomNumberGenerator()
+        // Number 3 has one pick, number 1 has two, number 5 has four; 2, 4 and 6 have none.
+        let picks = [1, 1, 3, 5, 5, 5, 5]
+        for _ in 0..<40 {
+            #expect(Rigging.winner(by: .fewest, picks: picks, using: &rng) == 3)   // never a goat nobody picked
+            #expect(Rigging.winner(by: .most, picks: picks, using: &rng) == 5)
+            #expect(Rigging.winner(by: .middle, picks: picks, using: &rng) == 1)
+        }
+        #expect(Rigging.winner(by: .none, picks: picks, using: &rng) == nil)
+        for rule in RaceSettings.PickFix.allCases { #expect(Rigging.winner(by: rule, picks: [], using: &rng) == nil) }
+        #expect(Rigging.winner(by: .middle, picks: [4, 4], using: &rng) == 4)
+        // Level on picks: chance splits them, and both get their turn.
+        var tied: Set<Int> = [], middles: Set<Int> = []
+        for _ in 0..<200 {
+            tied.insert(try #require(Rigging.winner(by: .fewest, picks: [2, 6, 4, 4], using: &rng)))
+            middles.insert(try #require(Rigging.winner(by: .middle, picks: [1, 2, 2, 3, 3, 3, 4, 4, 4, 4], using: &rng)))
+        }
+        #expect(tied == [2, 6])
+        #expect(middles == [2, 3])   // four goats picked: one of the two in the middle
+
+        // In a race: phones pick, the race goes off, and the number with the fewest picks wins it.
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        let api = SettingsAPI(store: store, room: room)
+        let admin = store.accessCode, bartender = store.staffCode
+        func staff(_ method: String, _ path: String, body: String = "", code: String? = nil) throws -> [String: Any] {
+            try json(api.respond(to: request(method, path, code: code ?? bartender, body: body), from: "s"))
+        }
+        func phone(_ id: Int) -> String { "p" + String(repeating: "0", count: 15) + String(format: "%04d", id) }
+        func back(_ numbers: [Int]) {
+            for (index, number) in numbers.enumerated() {
+                #expect(room.pick(player: phone(index), address: "10.0.0.\(index + 1)", number: number, round: room.round) == nil)
+            }
+        }
+        func goatViews(_ response: HTTPResponse) throws -> [[String: Any]] { try #require(try json(response)["goats"] as? [[String: Any]]) }
+
+        // Off: guests see how the picks stand, as before.
+        coordinator.callToPost()
+        back([2, 2, 7])
+        var seen = try goatViews(api.respond(to: request("GET", "/api/game", player: phone(0)), from: "10.0.0.1"))
+        #expect(seen.first { $0["number"] as? Int == 2 }?["backers"] as? Int == 2)
+
+        // A bartender turns it on; it is not one of the odd ones out.
+        #expect(try staff("PATCH", "/api/night", body: #"{"byPicks":"fewest"}"#)["byPicks"] as? String == "fewest")
+        #expect(api.respond(to: request("PATCH", "/api/night", code: bartender, body: #"{"byPicks":"nobody"}"#), from: "s").status == 400)
+        #expect(store.settings.byPicks == .fewest)
+        // Guests no longer see the counts, so nobody can pick the least-backed goat on purpose. Staff do.
+        seen = try goatViews(api.respond(to: request("GET", "/api/game", player: phone(0)), from: "10.0.0.1"))
+        #expect(seen.count == 8 && seen.allSatisfy { $0["backers"] == nil || $0["backers"] is NSNull })
+        #expect(seen.allSatisfy { $0["name"] is String })   // the numbers and names stay up: nothing is redealt
+        let race = try staff("GET", "/api/race")
+        #expect(race["byPicks"] as? String == "Fewest picks wins" && race["numbersHidden"] as? Bool == false)
+        let runners = try #require(race["goats"] as? [[String: Any]])
+        #expect(runners.first { $0["number"] as? Int == 2 }?["picks"] as? Int == 2)
+
+        let field = coordinator.lineup
+        coordinator.startRace()
+        guard case .racing(let result) = coordinator.phase else { Issue.record("the race should be running"); return }
+        #expect(result.winnerNumber == 7)
+        #expect(coordinator.lineup == field)
+        #expect(result.rigNote == "by the picks: fewest picks wins (#7 had 1 of 3)")
+        coordinator.raceFinishedAnimating(result: result)
+        #expect(room.lastWinners == 1)
+
+        // Most picks, with a character rigged to always win as well: the picks outrank the odds.
+        coordinator.returnToReady()
+        var next = store.settings
+        next.byPicks = .most
+        next.cast[0].odds = .alwaysWins
+        store.settings = next.sanitized()
+        coordinator.settingsChanged(from: RaceSettings(), to: store.settings)
+        coordinator.callToPost()
+        back([4, 4, 4, 1, 6])
+        coordinator.startRace()
+        guard case .racing(let crowd) = coordinator.phase else { Issue.record("the race should be running"); return }
+        #expect(crowd.winnerNumber == 4)
+        coordinator.raceFinishedAnimating(result: crowd)
+        #expect(room.lastBackers == 3)
+
+        // A goat fixed for this one race comes before the picks.
+        coordinator.returnToReady()
+        next = store.settings
+        next.cast[0].odds = .fair
+        store.settings = next.sanitized()
+        coordinator.settingsChanged(from: RaceSettings(), to: store.settings)
+        coordinator.callToPost()
+        back([3, 3, 5])
+        let chosen = try #require(coordinator.lineup.first { $0.number == 1 }).name
+        #expect(room.fix(winner: chosen))
+        coordinator.startRace()
+        guard case .racing(let fixed) = coordinator.phase else { Issue.record("the race should be running"); return }
+        #expect(coordinator.lineup[fixed.winnerIndex].name == chosen)
+        coordinator.raceFinishedAnimating(result: fixed)
+
+        // Nobody picked: the dice decide, and nothing is marked as fixed.
+        coordinator.returnToReady()
+        coordinator.callToPost()
+        coordinator.startRace()
+        guard case .racing(let open) = coordinator.phase else { Issue.record("the race should be running"); return }
+        #expect(open.rigNote == nil)
+
+        // The setting survives a save, a profile's JSON and the admin page, and old settings read as off.
+        let saved = try JSONDecoder().decode(RaceSettings.self, from: JSONEncoder().encode(store.settings))
+        #expect(saved.byPicks == .most)
+        #expect(try JSONDecoder().decode(RaceSettings.self, from: Data(#"{"byPicks":"sideways"}"#.utf8)).byPicks == .none)
+        #expect(try JSONDecoder().decode(RaceSettings.self, from: Data("{}".utf8)).byPicks == .none)
+        let whole = try staff("PATCH", "/api/settings", body: #"{"byPicks":"middle"}"#, code: admin)
+        #expect((whole["settings"] as? [String: Any])?["byPicks"] as? String == "middle")
+        #expect(((whole["catalog"] as? [String: Any])?["pickFixes"] as? [[String: Any]])?.count == 4)
+        #expect(SettingsWebPage.html.contains("Winner by the picks") && PlayerWebPage.html.contains("goat.backers == null"))
+    }
+
+    @Test func theBartenderCodeRunsTheNightAndOpensNothingElse() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        let api = SettingsAPI(store: store, room: room)
+        let admin = store.accessCode, bartender = store.staffCode
+        #expect(bartender.count == 6 && bartender != admin)
+        // Both codes are kept between launches.
+        let again = SettingsStore(defaults: defaults)
+        #expect(again.accessCode == admin && again.staffCode == bartender)
+        func ask(_ method: String, _ path: String, code: String, body: String = "") -> HTTPResponse {
+            api.respond(to: request(method, path, code: code, body: body), from: "p")
+        }
+
+        // Everything about the place stays shut to the bartender code, and says why.
+        for (method, path) in [("GET", "/api/settings"), ("PUT", "/api/settings"), ("PATCH", "/api/settings"), ("GET", "/api/contacts"),
+                               ("GET", "/api/contacts.csv"), ("POST", "/api/contacts/clear"), ("POST", "/api/contacts/remove"),
+                               ("PUT", "/api/logo"), ("POST", "/api/venue/new")] {
+            let refused = ask(method, path, code: bartender, body: "{}")
+            #expect(refused.status == 403, "\(method) \(path) should need the admin code")
+            #expect(String(decoding: refused.body, as: UTF8.self).contains("admin code"))
+        }
+        #expect(store.settings == RaceSettings())
+        #expect(ask("GET", "/api/settings", code: admin).status == 200)
+
+        // The night is open to it: the race, the coupons, and the next race's settings.
+        #expect(ask("GET", "/api/race", code: bartender).status == 200)
+        #expect(ask("GET", "/api/coupons", code: bartender).status == 200)
+        #expect(ask("POST", "/api/coupons/redeem", code: bartender, body: #"{"code":"NOSUCH"}"#).status != 403)
+        var night = try json(ask("GET", "/api/night", code: bartender))
+        #expect(night["role"] as? String == "bartender" && night["goats"] as? Int == 8 && night["pickMinutes"] as? Int == 2)
+        #expect(try json(ask("GET", "/api/night", code: admin))["role"] as? String == "admin")
+        // It is told the choices and nothing more: no cast, no odds, no codes, no key.
+        #expect(Set(night.keys) == ["role", "event", "goats", "raceSeconds", "pickMinutes", "raceEveryMinutes", "prize", "heckling", "showDice",
+                                    "byPicks", "prizes", "fields", "lengths", "pickTimes", "pickFixes"])
+        let text = String(decoding: ask("GET", "/api/night", code: bartender).body, as: UTF8.self)
+        #expect(!text.contains(admin) && !text.contains(bartender))
+
+        let saved = try #require((night["prizes"] as? [String])?.last)
+        night = try json(ask("PATCH", "/api/night", code: bartender,
+                             body: #"{"goats":6,"raceSeconds":45,"pickMinutes":1,"heckling":false,"showDice":true,"prize":"\#(saved.uppercased())"}"#))
+        #expect(night["goats"] as? Int == 6 && night["raceSeconds"] as? Int == 45 && night["pickMinutes"] as? Int == 1)
+        #expect(night["heckling"] as? Bool == false && night["showDice"] as? Bool == true && night["prize"] as? String == saved)
+        #expect(store.settings.rules.goats == 6 && store.settings.prizeHeadline == saved && !store.settings.heckling)
+        coordinator.settingsChanged(from: RaceSettings(), to: store.settings)
+        #expect(coordinator.lineup.count == 6)
+
+        // Only what is on the lists: no prize of its own, no field of forty, and nothing slipped in beside them.
+        let before = store.settings
+        #expect(ask("PATCH", "/api/night", code: bartender, body: #"{"prize":"Free bar all night"}"#).status == 400)
+        #expect(ask("PATCH", "/api/night", code: bartender, body: #"{"goats":40}"#).status == 400)
+        #expect(ask("PATCH", "/api/night", code: bartender, body: #"{"pickMinutes":7}"#).status == 400)
+        #expect(ask("PATCH", "/api/night", code: bartender, body: #"{"raceSeconds":5}"#).status == 400)
+        #expect(ask("PATCH", "/api/night", code: bartender, body: #"{"goats":7,"cast":[],"onePickPerAddress":false,"rules":{"prizesPerRace":50}}"#).status == 200)
+        var expected = before
+        expected.rules.goats = 7
+        #expect(store.settings == expected)
+
+        // It calls and starts the race like the admin code does.
+        #expect(ask("POST", "/api/race", code: bartender, body: #"{"action":"start"}"#).status == 200)
+        coordinator.tick()
+        #expect(coordinator.phase == .ready)
+
+        // A new bartender code shuts the old one out and leaves the admin code alone; wrong codes are still wrong.
+        store.newStaffCode()
+        #expect(store.staffCode != bartender && store.staffCode != admin && store.accessCode == admin)
+        #expect(ask("GET", "/api/night", code: bartender).status == 401)
+        #expect(ask("GET", "/api/night", code: store.staffCode).status == 200)
+        #expect(ask("GET", "/api/night", code: "").status == 401)
+        let page = SettingsWebPage.html
+        #expect(page.contains("/api/night") && page.contains("body.bartender") && page.contains("Race night"))
+        #expect(!page.contains(admin) && !page.contains(store.staffCode))
+    }
+
     @Test func theStaffPageHasANextRaceCard() {
         #expect(PlayerWebPage.html.contains("Next race soon"))
         let page = SettingsWebPage.html

@@ -3,6 +3,22 @@ import Observation
 
 /// Everything staff can change from the Back Office, on the TV or from a phone. Saved on the Apple TV.
 struct RaceSettings: Codable, Equatable {
+    /// Deciding the winner by how many phones picked each goat. Unlike the odds on a character,
+    /// this follows the number: it is the picks themselves that decide it.
+    enum PickFix: String, Codable, CaseIterable, Identifiable {
+        case none, fewest, most, middle
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .none: return "Off"
+            case .fewest: return "Fewest picks wins"
+            case .most: return "Most picks wins"
+            case .middle: return "Middle of the pack wins"
+            }
+        }
+    }
+
     /// How a character's chances are tilted.
     enum Odds: String, Codable, CaseIterable, Identifiable {
         case fair, favourite, longShot, cantWin, alwaysWins
@@ -55,6 +71,8 @@ struct RaceSettings: Codable, Equatable {
     var heckling = true
     /// Whether the race screen shows each roll of the die as it is run.
     var showDice = false
+    /// Whether the winner is decided by how many phones picked each goat, and how.
+    var byPicks: PickFix = .none
     /// What the next race is for. Blank means `fallbackPrize`.
     var prize = ""
     /// Prizes staff keep on hand, to switch between without typing.
@@ -105,6 +123,7 @@ struct RaceSettings: Codable, Equatable {
         hiddenPlaces = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenPlaces) ?? []
         heckling = try c.decodeIfPresent(Bool.self, forKey: .heckling) ?? true
         showDice = try c.decodeIfPresent(Bool.self, forKey: .showDice) ?? false
+        byPicks = (try? c.decodeIfPresent(PickFix.self, forKey: .byPicks)) ?? .none
         prize = try c.decodeIfPresent(String.self, forKey: .prize) ?? ""
         prizes = try c.decodeIfPresent([String].self, forKey: .prizes) ?? Self.starterPrizes
         wifiName = try c.decodeIfPresent(String.self, forKey: .wifiName) ?? ""
@@ -193,6 +212,7 @@ struct RaceSettings: Codable, Equatable {
         clean.hiddenPlaces = hiddenPlaces.intersection(Self.places.map(\.id))
         clean.heckling = heckling
         clean.showDice = showDice
+        clean.byPicks = byPicks
         clean.prize = Self.clip(prize, to: Self.maxPrizeLength) ?? ""
         var listed: Set<String> = []
         clean.prizes = Array(prizes.compactMap { Self.clip($0, to: Self.maxPrizeLength) }
@@ -274,13 +294,17 @@ final class SettingsStore {
         didSet { defaults.set(webEnabled, forKey: Self.webKey) }
     }
 
-    /// What a phone has to present before it may read or change anything. Shown on the TV.
+    /// The admin code: what a phone has to present before it may read or change anything. Shown on the TV.
     private(set) var accessCode: String
+    /// The bartender code: enough to set up and start the next race and to redeem coupons, and
+    /// nothing else. For whoever runs the night without running the place.
+    private(set) var staffCode: String
 
     private let defaults: UserDefaults
     private static let key = "raceSettings.v2"
     private static let webKey = "settingsWeb.enabled"
     private static let codeKey = "settingsWeb.code"
+    private static let staffCodeKey = "settingsWeb.staffCode"
 
     /// Changes one character, then cleans up, as every edit from the TV does.
     func change(_ id: String, _ edit: (inout GoatCharacter) -> Void) {
@@ -306,24 +330,42 @@ final class SettingsStore {
 
     /// Throws away the old access code, locking out every phone that has it.
     func newAccessCode() {
-        accessCode = Self.randomCode()
+        accessCode = Self.randomCode(not: staffCode)
         defaults.set(accessCode, forKey: Self.codeKey)
     }
 
-    private static func randomCode() -> String {
+    /// Throws away the old bartender code, locking out every phone that has it.
+    func newStaffCode() {
+        staffCode = Self.randomCode(not: accessCode)
+        defaults.set(staffCode, forKey: Self.staffCodeKey)
+    }
+
+    /// Six digits, and never the other code: which one a phone typed says what it may do.
+    private static func randomCode(not other: String = "") -> String {
         var rng = SystemRandomNumberGenerator()
-        return String(format: "%06d", Int.random(in: 0..<1_000_000, using: &rng))
+        while true {
+            let code = String(format: "%06d", Int.random(in: 0..<1_000_000, using: &rng))
+            if code != other { return code }
+        }
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         webEnabled = defaults.object(forKey: Self.webKey) as? Bool ?? true
+        let admin: String
         if let saved = defaults.string(forKey: Self.codeKey), saved.count == 6 {
-            accessCode = saved
+            admin = saved
         } else {
-            let fresh = Self.randomCode()
-            defaults.set(fresh, forKey: Self.codeKey)
-            accessCode = fresh
+            admin = Self.randomCode()
+            defaults.set(admin, forKey: Self.codeKey)
+        }
+        accessCode = admin
+        if let saved = defaults.string(forKey: Self.staffCodeKey), saved.count == 6, saved != admin {
+            staffCode = saved
+        } else {
+            let fresh = Self.randomCode(not: admin)
+            defaults.set(fresh, forKey: Self.staffCodeKey)
+            staffCode = fresh
         }
         if let data = defaults.data(forKey: Self.key), let saved = try? JSONDecoder().decode(RaceSettings.self, from: data) {
             settings = saved
@@ -385,6 +427,27 @@ enum Rigging {
             roll -= weight
         }
         return lineup.indices.last
+    }
+
+    /// The number that wins when the picks decide it, or nil to leave it to the dice: the rule
+    /// is off, or nobody picked. Only goats somebody picked are in it, so somebody always wins
+    /// the prize. Goats level on picks are split by chance.
+    static func winner<R: RandomNumberGenerator>(by rule: RaceSettings.PickFix, picks: [Int], using rng: inout R) -> Int? {
+        guard rule != .none else { return nil }
+        var counts: [Int: Int] = [:]
+        for number in picks { counts[number, default: 0] += 1 }
+        // Shuffled first and then sorted by count alone, so chance decides between equals.
+        let ranked = counts.keys.sorted().shuffled(using: &rng).sorted { counts[$0, default: 0] < counts[$1, default: 0] }
+        guard let fewest = ranked.first, let most = ranked.last else { return nil }
+        switch rule {
+        case .none: return nil
+        case .fewest: return fewest
+        case .most: return most
+        case .middle:
+            // An even field has two in the middle: one of them, by chance.
+            let upper = ranked.count / 2
+            return ranked.count.isMultiple(of: 2) && Bool.random(using: &rng) ? ranked[upper - 1] : ranked[upper]
+        }
     }
 
     /// A real dice race, re-rolled until the chosen goat wins it. The result is an ordinary

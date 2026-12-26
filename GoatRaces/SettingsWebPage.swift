@@ -54,34 +54,39 @@ enum SettingsWebPage {
   .pair { display:flex; gap:10px; align-items:center; }
   button.go { display:block; width:100%; margin-top:14px; min-height:60px; font-size:20px; font-weight:800; }
   button.go:disabled { background:#2a2a30; color:var(--dim); border:1px solid var(--line); }
+  /* Signed in with the bartender code: the race, the coupons, and nothing else. */
+  body.bartender main > section:not(.night), body.bartender .adminOnly { display:none; }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
-<header><h1 id="title">Goat Races</h1><small>Back Office</small><span id="status"></span></header>
+<header><h1 id="title">Goat Races</h1><small id="mode">Back Office</small><span id="status"></span></header>
 
 <div id="login" hidden>
   <section>
     <h2>Access code</h2>
-    <p class="note">On the TV: press Play/Pause on the Ready screen, then "Change settings from a phone".</p>
+    <p class="note">Ask a manager for your code. It is on the TV: Play/Pause, then "Change settings from a phone". The bartender code runs the races; the admin code opens every setting.</p>
     <div class="add"><input id="code" type="tel" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="6 digits"><button id="enter">Enter</button></div>
     <p class="note" id="loginError"></p>
   </section>
 </div>
 
 <main id="app" hidden>
-  <section>
+  <section class="night">
     <h2>Next race</h2>
     <p class="note" id="raceNow">Checking the TV…</p>
     <div id="raceSetup"></div>
     <div class="row"><span>Jokes and roasts in the call</span><input type="checkbox" id="raceJokes"></div>
     <div class="row"><span>Show the dice rolls</span><input type="checkbox" id="raceDice"></div>
+    <div id="racePicks"></div>
+    <p class="note" id="racePicksNote"></p>
+    <p class="note" id="raceCounts"></p>
     <div id="raceFix"></div>
     <p class="note" id="raceFixNote"></p>
     <button class="go" id="raceGo" disabled>Start the race</button>
     <p class="note" id="raceSaid"></p>
   </section>
-  <section>
+  <section class="night">
     <h2>Coupons to redeem</h2>
     <p class="note">Match the code on the guest's phone, then redeem it here. Their phone flips to Redeemed, so a screenshot can't be used twice.</p>
     <div id="coupons"></div>
@@ -175,9 +180,10 @@ enum SettingsWebPage {
     <p class="note">Replaces everything with a clean slate under the new name: no cast yet (generic goats fill the lanes until you add your own people), generic signs on the course, a sign-style logo made from the name, jokes kept clean. Coupons already won and guest sign-ups are not touched.</p>
     <div class="add"><input id="newVenue" type="text" autocomplete="off" placeholder="The new venue's name"><button id="startVenue">Start</button></div>
   </section>
-  <section>
+  <section class="night">
     <p class="note">Changes take effect from the next race.</p>
-    <button class="quiet" id="reset">Reset to the original cast and settings</button>
+    <p class="note" id="modeNote" hidden>This phone is signed in with the bartender code: it can set up and start races and redeem coupons. Every other setting needs the admin code.</p>
+    <button class="quiet adminOnly" id="reset">Reset to the original cast and settings</button>
     <button class="quiet" id="signout">Forget the code on this phone</button>
   </section>
 </main>
@@ -193,6 +199,7 @@ enum SettingsWebPage {
     history.replaceState(null, '', location.pathname);
   }
   var settings = null, catalog = null, timer = null, saving = 0, served = '', open = {}, openNewest = false;
+  var role = '', night = null, changeNight = function () {};
 
   function el(tag, props, children) {
     var node = document.createElement(tag);
@@ -205,8 +212,8 @@ enum SettingsWebPage {
     $('app').hidden = true; $('login').hidden = false; $('loginError').textContent = message || ''; status('');
   }
 
-  function call(method, body) {
-    return fetch('/api/settings', {
+  function call(method, body, path) {
+    return fetch(path || '/api/settings', {
       method: method,
       headers: { 'X-Access-Code': code, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined
@@ -230,10 +237,49 @@ enum SettingsWebPage {
     loadCoupons();
     loadContacts();
   }
+  // Which code this phone has says what it is shown: everything, or only the race night.
   function load() {
     status('Loading…');
-    call('GET').then(function (data) { take(data); status('Connected'); })
-      .catch(function (error) { if (error.message !== 'code') { status("Can't reach the TV", true); } });
+    call('GET', null, '/api/night').then(function (data) {
+      role = data.role;
+      document.body.className = role === 'admin' ? '' : 'bartender';
+      $('mode').textContent = role === 'admin' ? 'Back Office' : 'Race night';
+      $('modeNote').hidden = role === 'admin';
+      if (role !== 'admin') { takeNight(data); status('Connected'); return null; }
+      return call('GET').then(function (settings) { take(settings); status('Connected'); });
+    }).catch(function (error) { if (error.message !== 'code') { status("Can't reach the TV", true); } });
+  }
+  // With the bartender code the TV says only what the next race is set to, and takes only that back.
+  function takeNight(data) {
+    night = data;
+    try { localStorage.setItem('goatCode', code); } catch (e) {}
+    $('login').hidden = true; $('app').hidden = false;
+    $('title').textContent = data.event;
+    showNight(data, function (change) {
+      status('Saving…');
+      call('PATCH', change, '/api/night').then(function (next) { takeNight(next); status('Saved ✓'); })
+        .catch(function (error) { if (error.message !== 'code') { status(error.message === 'Failed to fetch' ? "Can't reach the TV" : error.message, true); takeNight(night); } });
+    });
+    loadCoupons();
+  }
+  // The Next race card's settings, whoever is looking: `change` is how a new value gets to the TV.
+  function showNight(view, change) {
+    changeNight = change;
+    var prizeNow = view.prizes.filter(function (prize) { return prize.toLowerCase() === view.prize.toLowerCase(); })[0] || view.prize;
+    $('raceSetup').replaceChildren(
+      choose('Goats', view.fields, view.goats || 8, function (value) { change({ goats: Number(value) }); }),
+      choose('Length', view.lengths, view.raceSeconds || 0, function (value) { change({ raceSeconds: Number(value) }); }),
+      choose('Time to pick', view.raceEveryMinutes > 0 ? [{ id: view.pickMinutes, name: 'Races run every ' + view.raceEveryMinutes + ' minutes' }] : view.pickTimes,
+        view.pickMinutes, function (value) { change({ pickMinutes: Number(value) }); }),
+      choose('Prize', view.prizes.map(function (prize) { return { id: prize, name: prize }; }), prizeNow, function (value) { change({ prize: value }); }));
+    $('raceDice').checked = view.showDice === true;
+    $('raceJokes').checked = view.heckling !== false;
+    var rule = view.byPicks || 'none';
+    $('racePicks').replaceChildren(choose('Winner by the picks', view.pickFixes, rule, function (value) { change({ byPicks: value }); }));
+    $('racePicksNote').textContent = rule === 'none' ? ''
+      : (rule === 'fewest' ? 'The goat the fewest phones picked wins' : rule === 'most' ? 'The goat the most phones picked wins' : 'The goat in the middle on picks wins')
+        + ', counted when the race goes off, among goats somebody picked. A tie is split by chance, and if nobody picked, the dice decide. Guests are not shown the counts. This stays on until you turn it off.';
+    raceShown = ''; loadRace();
   }
   function save() {
     status('Saving…');
@@ -250,6 +296,14 @@ enum SettingsWebPage {
   // would show the old ones, and its next save would put them back.
   function refresh() {
     var at = document.activeElement, busy = at && /^(INPUT|SELECT|TEXTAREA)$/.test(at.tagName) && at.type !== 'checkbox';
+    if (role !== 'admin') {
+      if ($('app').hidden || busy || !night) { return; }
+      var seen = JSON.stringify(night);
+      call('GET', null, '/api/night').then(function (data) {
+        if (JSON.stringify(night) === seen && JSON.stringify(data) !== seen) { takeNight(data); status('Updated from the TV'); }
+      }).catch(function () {});
+      return;
+    }
     if ($('app').hidden || saving || busy || !settings) { return; }
     var had = served;
     call('GET').then(function (data) {
@@ -390,18 +444,20 @@ enum SettingsWebPage {
     var venue = settings.venue, rules = settings.rules;
 
     // Next race: the handful of things that change from one race to the next.
-    var prizeNow = catalog.prizes.filter(function (prize) { return prize.toLowerCase() === catalog.prize.toLowerCase(); })[0] || catalog.prize;
-    $('raceSetup').replaceChildren(
-      choose('Goats', catalog.fields, rules.goats || 8, function (value) { rules.goats = Number(value); save(); }),
-      choose('Length', catalog.lengths, rules.raceSeconds || 0, function (value) { rules.raceSeconds = Number(value); save(); }),
-      choose('Time to pick', rules.raceEveryMinutes > 0 ? [{ id: rules.pickMinutes, name: 'Races run every ' + rules.raceEveryMinutes + ' minutes' }] : catalog.pickTimes,
-        rules.pickMinutes, function (value) { rules.pickMinutes = Number(value); save(); }),
-      choose('Prize', catalog.prizes.map(function (prize) { return { id: prize, name: prize }; }), prizeNow, function (value) {
-        settings.prize = value.toLowerCase() === catalog.defaultPrize.toLowerCase() ? '' : value; save();
-      }));
-    $('raceDice').checked = settings.showDice === true;
-    $('raceJokes').checked = settings.heckling !== false;
-    raceShown = ''; loadRace();
+    showNight({ goats: rules.goats, raceSeconds: rules.raceSeconds, pickMinutes: rules.pickMinutes, raceEveryMinutes: rules.raceEveryMinutes,
+                prize: catalog.prize, prizes: catalog.prizes, heckling: settings.heckling, showDice: settings.showDice,
+                fields: catalog.fields, lengths: catalog.lengths, pickTimes: catalog.pickTimes,
+                byPicks: settings.byPicks, pickFixes: catalog.pickFixes }, function (change) {
+      // With the admin code these are ordinary settings, saved with the rest.
+      if ('goats' in change) { rules.goats = change.goats; }
+      if ('raceSeconds' in change) { rules.raceSeconds = change.raceSeconds; }
+      if ('pickMinutes' in change) { rules.pickMinutes = change.pickMinutes; }
+      if ('prize' in change) { settings.prize = change.prize.toLowerCase() === catalog.defaultPrize.toLowerCase() ? '' : change.prize; }
+      if ('heckling' in change) { settings.heckling = change.heckling; }
+      if ('showDice' in change) { settings.showDice = change.showDice; }
+      if ('byPicks' in change) { settings.byPicks = change.byPicks; }
+      save();
+    });
     $('title').textContent = venue.event;
     [['vName', 'name', 'name'], ['vTagline', 'tagline', 'tagline'], ['vEvent', 'event', 'event']].forEach(function (field) {
       var input = $(field[0]);
@@ -609,17 +665,21 @@ enum SettingsWebPage {
       go.disabled = !!data.asked;
       go.onclick = press;
     }
+    // How the picks stand, for staff only, once there are some and the numbers are showing.
+    var counted = data.phase === 'open' && data.picks > 0 && data.goats.every(function (goat) { return goat.number != null && goat.picks != null; });
+    $('raceCounts').textContent = !counted ? '' : 'Picks so far: ' + data.goats.map(function (goat) { return '#' + goat.number + ' ' + goat.picks; }).join(' · ');
     var fix = $('raceFix'); fix.replaceChildren();
     var note = '';
     if (data.phase === 'open' || data.phase === 'idle') {
-      var nobody = data.standingRig ? 'Nobody: the odds under "Rig the goats" apply' : 'Nobody: leave it to the dice';
+      var nobody = data.byPicks ? 'Nobody: ' + data.byPicks.toLowerCase()
+        : !data.standingRig ? 'Nobody: leave it to the dice' : role === 'admin' ? 'Nobody: the odds under "Rig the goats" apply' : 'Nobody: the house odds apply';
       var options = [{ id: '', name: nobody }].concat(data.goats.map(function (goat) {
         return { id: goat.name, name: goat.name + (goat.who && goat.who !== goat.name ? ' (' + goat.who + ')' : '') };
       }));
       fix.append(choose('Fix this race for', options, data.fixed || '', function (value) { tellRace('fix', value || null); }));
       note = data.fixed
         ? data.fixed + ' wins this race, and only this race. Numbers are covered on the TV and on phones until the off, so nobody can pick the fixed goat on purpose.'
-        : 'For this race only. Odds that stand from race to race are under "Rig the goats" below.';
+        : 'For this race only.' + (role === 'admin' ? ' Odds that stand from race to race are under "Rig the goats" below.' : '');
     }
     $('raceFixNote').textContent = note;
   }
@@ -636,8 +696,8 @@ enum SettingsWebPage {
     }).catch(function () {});
   }
   setInterval(loadRace, 2000);
-  $('raceDice').onchange = function () { settings.showDice = $('raceDice').checked; save(); };
-  $('raceJokes').onchange = function () { settings.heckling = $('raceJokes').checked; save(); };
+  $('raceDice').onchange = function () { changeNight({ showDice: $('raceDice').checked }); };
+  $('raceJokes').onchange = function () { changeNight({ heckling: $('raceJokes').checked }); };
 
   var couponsShown = '';
   function loadCoupons() {
@@ -695,7 +755,7 @@ enum SettingsWebPage {
     if (list.count > list.latest.length) { rows.append(el('p', { className: 'note', textContent: 'The spreadsheet has all ' + list.count + '.' })); }
   }
   function loadContacts() {
-    if ($('app').hidden) { return; }
+    if ($('app').hidden || role !== 'admin') { return; }
     staff('GET', '/api/contacts').then(showContacts).catch(function () {});
   }
   setInterval(loadContacts, 8000);
@@ -719,7 +779,8 @@ enum SettingsWebPage {
     if ($('reset').dataset.armed) { delete $('reset').dataset.armed; $('reset').textContent = 'Reset to the original cast and settings'; settings = {}; save(); }
     else { $('reset').dataset.armed = '1'; $('reset').textContent = 'Tap again to reset everything'; }
   };
-  $('signout').onclick = function () { code = ''; try { localStorage.removeItem('goatCode'); } catch (e) {} showLogin(''); };
+  // Starts the page afresh, so nothing the last code was shown is left behind for the next one.
+  $('signout').onclick = function () { code = ''; try { localStorage.removeItem('goatCode'); } catch (e) {} location.reload(); };
   $('enter').onclick = function () { code = $('code').value.trim(); load(); };
   $('code').onkeydown = function (event) { if (event.key === 'Enter') { $('enter').onclick(); } };
 

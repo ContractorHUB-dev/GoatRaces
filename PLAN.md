@@ -593,3 +593,30 @@ left, **Fix this race for**, and one button that does the next thing: **Call to 
 - The logo and start screens show the logo and the event's name only; the venue's tagline
   ("kind of place, town") is for the page guests pick from.
 
+## Admin and bartender
+
+Two six-digit codes, both shown on the TV (Back Office > Change settings from a phone), each
+with its own QR code. Which one a phone sends as `X-Access-Code` decides what it may do
+(`SettingsAPI.refuse(_:bartender:)`):
+
+- **Admin** (`SettingsStore.accessCode`): every call.
+- **Bartender** (`SettingsStore.staffCode`): `/api/race`, `/api/coupons`, `/api/coupons/redeem` and
+  `/api/night` only; anything else is 403. `/api/night` is the next race's settings and nothing
+  more (goats, length, time to pick, prize, jokes, dice): GET lists the choices, PATCH takes only
+  values that are on those lists, so a bartender picks a saved prize and cannot type one.
+
+The staff page (/office) asks `/api/night` who it is talking to and shows a bartender only the
+Next race card and the coupons (`body.bartender`); the server enforces it either way. Signing
+out reloads the page, so nothing an admin was shown is left in it. The TV's own Back Office is
+not locked: the remote is the admin's.
+
+## Winner by the picks
+
+`RaceSettings.byPicks` (`PickFix`: none, fewest, most, middle) decides the winner from the pick
+counts at the off (`Rigging.winner(by:picks:using:)`, called in `AppCoordinator.startRace`
+after picks close). Only numbers somebody picked are ranked; ties and the two middles of an
+even field are split by chance; no picks means dice. Order of precedence: a goat fixed for one
+race, then the picks, then the odds on characters, then dice. Unlike a rig on a character this
+follows the number, so nothing is covered or redealt for it; instead guests' `backers` counts
+are withheld (`/api/game`) while it is on. Staff see counts per goat on `/api/race`. It is one
+of the night settings (`/api/night`), so the bartender code can change it.

@@ -92,7 +92,14 @@ final class AppCoordinator {
         config.goatCount = lineup.count   // the field on the Ready screen is the field that runs
         let fixed = room.fixedWinner      // staff fixed this one race from the staff page
         room.close(prize: current.prizeHeadline)   // picks are in, and the prize is fixed, before anything about this race is decided
+        var rng = SystemRandomNumberGenerator()
+        // The picks decide it, if the house says so and somebody picked. A goat fixed for this one race comes first.
+        let crowd = fixed == nil ? Rigging.winner(by: current.byPicks, picks: Array(room.picks.values), using: &rng) : nil
         guard Rigging.isActive(current) || fixed != nil else {
+            if let crowd, let goat = lineup.firstIndex(where: { $0.number == crowd }) {
+                phase = .racing(Rigging.race(config: config, winner: goat, note: Self.note(current.byPicks, number: crowd, in: room)))
+                return
+            }
             var number: Int?
             #if DEBUG
             // `-raceWinner <number>` decides which number wins, for demos and recordings.
@@ -104,14 +111,23 @@ final class AppCoordinator {
         }
         // Picks are on numbers, and numbers are dealt to the goats only now, so tilting a
         // character never tilts anybody's pick: every number still wins its fair share of races.
-        var rng = SystemRandomNumberGenerator()
         lineup = Rigging.redeal(lineup, using: &rng)
         if let fixed, let goat = lineup.firstIndex(where: { $0.name == fixed }) {
             phase = .racing(Rigging.race(config: config, winner: goat, note: "fixed from the staff page: \(fixed)"))
             return
         }
+        // The picks are on numbers, so they outrank the odds on any character.
+        if let crowd, let goat = lineup.firstIndex(where: { $0.number == crowd }) {
+            phase = .racing(Rigging.race(config: config, winner: goat, note: Self.note(current.byPicks, number: crowd, in: room)))
+            return
+        }
         let winner = Rigging.chooseWinner(in: lineup, settings: current, using: &rng)
         phase = .racing(Rigging.race(config: config, winner: winner, note: Rigging.note(for: current)))
+    }
+
+    /// What the history says about a race the picks decided.
+    private static func note(_ rule: RaceSettings.PickFix, number: Int, in room: PickRoom) -> String {
+        "by the picks: \(rule.label.lowercased()) (#\(number) had \(room.backers(of: number)) of \(room.picks.count))"
     }
 
     /// Settings changed, on the TV or from a phone. If the cast did, and nobody is racing, draw a

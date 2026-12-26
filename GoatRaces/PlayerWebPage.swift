@@ -268,7 +268,7 @@ enum PlayerWebPage {
           badge(goat),
           goat.name ? el('b', { textContent: goat.name }) : el('b', { textContent: 'Number ' + goat.number }),
           goat.tagline ? el('i', { textContent: goat.tagline }) : null,
-          isMine ? el('span', { className: 'tag', textContent: 'YOUR GOAT' }) : el('small', { textContent: goat.backers === 1 ? '1 pick' : goat.backers + ' picks' })
+          isMine ? el('span', { className: 'tag', textContent: 'YOUR GOAT' }) : goat.backers == null ? null : el('small', { textContent: goat.backers === 1 ? '1 pick' : goat.backers + ' picks' })
         ]);
       })));
     } else if (state.phase === 'idle') {

@@ -108,6 +108,17 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Winner by the picks", selection: $store.settings.byPicks) {
+                        ForEach(RaceSettings.PickFix.allCases) { option in
+                            Text(option.label).tag(option)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                } footer: {
+                    Text("Decides the race by how many phones picked each goat, counted when the race goes off: the goat with the fewest picks, the most, or the one in the middle. Only goats somebody picked are in it, so somebody always wins; a tie is split by chance, and with no picks the dice decide. It outranks the odds above, and guests are not shown the counts while it is on.")
+                }
+
+                Section {
                     ForEach(store.settings.everyone) { character in
                         NavigationLink {
                             CharacterView(store: store, id: character.id)
@@ -620,9 +631,10 @@ private struct PhoneControlView: View {
             List {
                 Section {
                     Toggle("Phones can connect", isOn: $store.webEnabled)
-                    Button("New access code") { store.newAccessCode() }
+                    Button("New bartender code") { store.newStaffCode() }
+                    Button("New admin code") { store.newAccessCode() }
                 } footer: {
-                    Text("This switch covers both the page guests use to pick a goat and this staff page. Phones have to be on the same Wi-Fi as this Apple TV. A new access code signs out every staff phone that had the old one.")
+                    Text("This switch covers both the page guests use to pick a goat and this staff page. Phones have to be on the same Wi-Fi as this Apple TV. The bartender code is for whoever runs the night: it sets up and starts races and redeems coupons, and opens nothing else. The admin code opens every setting. A new code signs out every phone that had the old one.")
                 }
             }
 
@@ -636,35 +648,49 @@ private struct PhoneControlView: View {
                         .font(.title3)
                         .multilineTextAlignment(.center)
                 } else if let url {
-                    if let code = QRCode.image(for: "\(url)/office#\(store.accessCode)") {
-                        Image(uiImage: code)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 330, height: 330)
-                            .padding(16)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 18))
-                    }
-                    Text("Scan it, or open")
+                    Text("Scan a code, or open")
                         .foregroundStyle(.secondary)
                     Text("\(url)/office")
                         .font(.system(size: 34, weight: .semibold, design: .monospaced))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                    Text("Access code")
-                        .foregroundStyle(.secondary)
-                    Text(store.accessCode)
-                        .font(.system(size: 62, weight: .black, design: .monospaced))
-                        .tracking(8)
+                    HStack(alignment: .top, spacing: 50) {
+                        door("Bartender", "Next race, start, coupons", code: store.staffCode, url: url)
+                        door("Admin", "Every setting", code: store.accessCode, url: url)
+                    }
+                    .padding(.top, 10)
                 } else {
                     Text("This Apple TV isn't on a network.")
                         .font(.title3)
                 }
             }
-            .frame(width: 700)
+            .frame(width: 800)
             .padding(.top, 30)
         }
         .navigationTitle("Phone control")
         .onAppear { server.sync() }
+    }
+
+    /// One way in: who it is for, what it opens, a code to scan and the same code to type.
+    private func door(_ who: String, _ what: String, code: String, url: String) -> some View {
+        VStack(spacing: 12) {
+            Text(who)
+                .font(.system(size: 36, weight: .bold, design: .rounded))
+            Text(what)
+                .foregroundStyle(.secondary)
+            if let image = QRCode.image(for: "\(url)/office#\(code)") {
+                Image(uiImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 250, height: 250)
+                    .padding(14)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
+            }
+            Text(code)
+                .font(.system(size: 46, weight: .black, design: .monospaced))
+                .tracking(6)
+        }
+        .frame(width: 360)
     }
 }
 
