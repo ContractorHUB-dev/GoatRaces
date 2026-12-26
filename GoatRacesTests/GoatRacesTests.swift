@@ -3468,3 +3468,226 @@ struct FieldSizeTests {
         #expect(room.picks == [second: 3])
     }
 }
+
+/// The public address: phones that can't join the TV's network reach it through a relay.
+struct PublicAddressTests {
+    private let phones = (1...3).map { String(format: "%032x", $0) }
+
+    private func make(_ body: (SettingsStore, PickRoom, SettingsAPI) throws -> Void) rethrows {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        var settings = store.settings
+        settings.rules.signup = .off
+        store.settings = settings
+        let room = PickRoom()
+        var rng = SystemRandomNumberGenerator()
+        room.open(with: Goat.lineup(settings: store.settings, using: &rng))
+        try body(store, room, SettingsAPI(store: store, room: room))
+    }
+
+    private func request(_ method: String, _ path: String, player: String? = nil, code: String? = nil, body: String = "") -> HTTPRequest {
+        var headers: [String: String] = [:]
+        if let player { headers["x-player"] = player }
+        if let code { headers["x-access-code"] = code }
+        return HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8))
+    }
+
+    private func json(_ response: HTTPResponse) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+    }
+
+    private func said(_ response: HTTPResponse) -> String { String(decoding: response.body, as: UTF8.self) }
+    private func role(_ response: HTTPResponse) throws -> String? { try json(response)["role"] as? String }
+    private func pass(in response: HTTPResponse) -> String? { response.extraHeaders.first { $0.0 == "X-Staff-Pass" }?.1 }
+
+    /// A six-digit code that is neither of the real ones.
+    private func wrongCode(_ store: SettingsStore) -> String {
+        ["000000", "000001", "000002"].first { $0 != store.accessCode && $0 != store.staffCode }!
+    }
+
+    @Test func thePublicAddressIsReadFromWhateverStaffType() {
+        #expect(RelayAddress("goats.example.com")?.base == "https://goats.example.com")
+        #expect(RelayAddress("goats.example.com")?.socket?.absoluteString == "wss://goats.example.com/_tv")
+        #expect(RelayAddress(" HTTPS://Goats.Example.com/play ")?.host == "goats.example.com")
+        // Off this machine it is never plain HTTP, whatever was typed in front of it.
+        #expect(RelayAddress("http://goats.example.com")?.base == "https://goats.example.com")
+        // A relay on this machine, for development.
+        #expect(RelayAddress("127.0.0.1:8787")?.base == "http://127.0.0.1:8787")
+        #expect(RelayAddress("127.0.0.1:8787")?.socket?.absoluteString == "ws://127.0.0.1:8787/_tv")
+        for junk in ["", "  ", "goats", "goats example.com", "a@b.com", ".example.com", "example.com.", "ex..ample.com",
+                     "example.com:99999", "example.com:1:2", "-x.com", String(repeating: "a", count: 99) + ".com"] {
+            #expect(RelayAddress(junk) == nil, "\(junk) is not an address")
+        }
+
+        // It is kept with this Apple TV, and so is how far the staff page opens from outside.
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        #expect(store.relay == nil && store.outsideStaff == .bartender)
+        store.relayAddress = "goats.example.com"
+        store.outsideStaff = .everything
+        let again = SettingsStore(defaults: defaults)
+        #expect(again.relay?.host == "goats.example.com" && again.outsideStaff == .everything)
+    }
+
+    @Test func theQRCodesLeadToThePublicAddressWhereThatDoorIsOpen() {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let server = SettingsServer(store: store)
+        // Nothing is listening in a test, so there is no local address to fall back on.
+        #expect(server.url == nil && server.publicURL == nil)
+
+        store.relayAddress = "goats.example.com"
+        #expect(server.url == "https://goats.example.com")
+        // Staff: the bartender's door is public as it comes, the admin's is not.
+        #expect(server.staffURL(admin: false) == "https://goats.example.com" && server.staffURL(admin: true) == nil)
+        store.outsideStaff = .everything
+        #expect(server.staffURL(admin: true) == "https://goats.example.com")
+        store.outsideStaff = .nobody
+        #expect(server.staffURL(admin: false) == nil && server.url == "https://goats.example.com")
+
+        // Not an address, or phones switched off: no public address.
+        store.relayAddress = "goats"
+        #expect(server.url == nil)
+        store.relayAddress = "goats.example.com"
+        store.webEnabled = false
+        #expect(server.url == nil)
+    }
+
+    @Test func aRequestFromTheRelayIsReadWholeAndJunkIsDropped() throws {
+        let frame = #"{"id":"7f","method":"POST","path":"/api/pick","headers":{"host":"goats.example.com","X-Player":"abc","cookie":"x"},"client":"203.0.113.9","body":"eyJyb3VuZCI6MX0="}"#
+        let asked = try #require(RelayExchange.request(from: frame))
+        #expect(asked.id == "7f" && asked.client == "203.0.113.9")
+        #expect(asked.request == HTTPRequest(method: "POST", path: "/api/pick", headers: ["host": "goats.example.com", "x-player": "abc"],
+                                             body: Data(#"{"round":1}"#.utf8)))
+        // No body, no headers, no address: still a request, from "outside".
+        let bare = try #require(RelayExchange.request(from: #"{"id":"1","method":"GET","path":"/"}"#))
+        #expect(bare.request == HTTPRequest(method: "GET", path: "/", headers: [:], body: Data()) && bare.client == "outside")
+
+        let tooBig = String(repeating: "A", count: HTTPRequest.maxBody * 4 / 3 + 8)
+        for junk in ["pong", "{}", #"{"id":"1","method":"DELETE","path":"/"}"#, #"{"id":"1","method":"GET","path":"api/game"}"#,
+                     #"{"id":"1","method":"GET","path":"/api/game?x=1"}"#, #"{"id":"","method":"GET","path":"/"}"#,
+                     #"{"id":"1","method":"POST","path":"/api/pick","body":"not base64!"}"#,
+                     #"{"id":"1","method":"PUT","path":"/api/logo","body":"\#(tooBig)"}"#] {
+            #expect(RelayExchange.request(from: junk) == nil, "\(junk.prefix(60)) should be dropped")
+        }
+
+        // The answer goes back with its status, type, headers and body.
+        let reply = try #require(try JSONSerialization.jsonObject(with: Data(RelayExchange.reply(to: "7f", with: .html("<p>hi</p>")).utf8)) as? [String: Any])
+        #expect(reply["id"] as? String == "7f" && reply["status"] as? Int == 200)
+        #expect(reply["contentType"] as? String == "text/html; charset=utf-8")
+        #expect((reply["headers"] as? [[String]])?.contains { $0.first == "Content-Security-Policy" } == true)
+        #expect(Data(base64Encoded: reply["body"] as? String ?? "") == Data("<p>hi</p>".utf8))
+    }
+
+    @Test func throughThePublicAddressEveryPhoneOnTheBarsWifiCanPick() throws {
+        try make { store, room, api in
+            #expect(store.settings.onePickPerAddress)
+            func pick(_ player: String, relayed: Bool) -> HTTPResponse {
+                api.respond(to: request("POST", "/api/pick", player: player, body: #"{"round":\#(room.round),"number":1}"#), from: "203.0.113.9", relayed: relayed)
+            }
+            // On the TV's own network, one address is one phone.
+            #expect(pick(phones[0], relayed: false).status == 200)
+            let second = pick(phones[1], relayed: false)
+            #expect(second.status == 403 && said(second).contains("One pick per phone"))
+            // Through the relay, the whole bar's Wi-Fi is one address, so the rule is not applied.
+            #expect(pick(phones[1], relayed: true).status == 200)
+            #expect(pick(phones[2], relayed: true).status == 200)
+            #expect(room.picks.count == 3)
+        }
+        // A winner's coupon code read off a phone that came by the public address leads back to it, over HTTPS.
+        #expect(SettingsAPI.couponLink("K7WQ2M", host: "goats.example.com", secure: true) == "HTTPS://GOATS.EXAMPLE.COM/R/K7WQ2M")
+    }
+
+    @Test func fromOutsideTheStaffPageOpensOnlyAsFarAsTheVenueAllows() throws {
+        try make { store, _, api in
+            func ask(_ path: String, code: String, relayed: Bool = true) -> HTTPResponse {
+                api.respond(to: request("GET", path, code: code), from: "203.0.113.9", relayed: relayed)
+            }
+            let admin = store.accessCode, bartender = store.staffCode
+
+            // As it comes: the bartender's side works from outside, with either code, and nothing else does.
+            #expect(store.outsideStaff == .bartender)
+            let night = ask("/api/night", code: bartender)
+            #expect(night.status == 200)
+            #expect(try role(night) == "bartender")
+            #expect(ask("/api/race", code: bartender).status == 200 && ask("/api/coupons", code: bartender).status == 200)
+            let asAdmin = ask("/api/night", code: admin)
+            #expect(asAdmin.status == 200)
+            #expect(try role(asAdmin) == "bartender")
+            for path in ["/api/settings", "/api/contacts", "/api/contacts.csv"] {
+                let refused = ask(path, code: admin)
+                #expect(refused.status == 403 && said(refused).contains("TV's own network"), "\(path) stays inside the building")
+                #expect(pass(in: refused) == nil)
+            }
+            // The same codes on the TV's own network are what they always were.
+            #expect(ask("/api/settings", code: admin, relayed: false).status == 200)
+            #expect(try role(ask("/api/night", code: admin, relayed: false)) == "admin")
+
+            // A right code typed from outside is swapped for a pass, which works from then on. Only from outside.
+            let handed = try #require(pass(in: night))
+            #expect(handed.count == 65 && handed.hasPrefix("P") && handed != pass(in: asAdmin))
+            let withPass = ask("/api/night", code: handed)
+            #expect(withPass.status == 200 && pass(in: withPass) == nil)
+            #expect(ask("/api/night", code: handed, relayed: false).status == 401)
+            #expect(pass(in: ask("/api/night", code: bartender, relayed: false)) == nil)
+            #expect(ask("/api/night", code: handed.dropLast() + "0").status == 401 || handed.hasSuffix("0"))
+
+            // Opened all the way, the admin code is the admin code from anywhere, and so is its pass.
+            store.outsideStaff = .everything
+            #expect(ask("/api/settings", code: admin).status == 200)
+            let adminPass = try #require(pass(in: asAdmin))
+            #expect(try role(ask("/api/night", code: adminPass)) == "admin")
+            let stillBartender = ask("/api/settings", code: handed)
+            #expect(stillBartender.status == 403 && said(stillBartender).contains("admin code"))
+
+            // Shut, nothing on the staff side answers from outside, right code or not.
+            store.outsideStaff = .nobody
+            for code in [admin, bartender, handed] {
+                let shut = ask("/api/night", code: code)
+                #expect(shut.status == 403 && said(shut).contains("same network as the TV"))
+            }
+            #expect(ask("/api/night", code: bartender, relayed: false).status == 200)
+
+            // A new bartender code makes every pass from the old one wrong.
+            store.outsideStaff = .bartender
+            #expect(ask("/api/night", code: handed).status == 200)
+            store.newStaffCode()
+            #expect(ask("/api/night", code: handed).status == 401)
+        }
+    }
+
+    @Test func wrongCodesFromOutsideShutTheDoorToCodesButNotToPhonesAlreadyIn() throws {
+        try make { store, _, api in
+            let start = Date(timeIntervalSince1970: 1_800_000_000)
+            func ask(_ code: String, from client: String = "203.0.113.9", relayed: Bool = true, after seconds: TimeInterval = 0) -> HTTPResponse {
+                api.respond(to: request("GET", "/api/night", code: code), from: client, relayed: relayed, now: start.addingTimeInterval(seconds))
+            }
+            let bartender = store.staffCode, wrong = wrongCode(store)
+            let handed = try #require(pass(in: ask(bartender)))
+
+            // Six wrong codes from one address and that address is shut out; a right code from elsewhere still gets in.
+            for _ in 0..<6 { #expect(ask(wrong).status == 401) }
+            let locked = ask(bartender)
+            #expect(locked.status == 429 && said(locked).contains("outside the building"))
+            #expect(locked.extraHeaders.contains { $0.0 == "Retry-After" && $0.1 == "600" })
+            #expect(ask(bartender, from: "198.51.100.7").status == 200)
+
+            // Ten in all, from anywhere, and typed codes stop working from outside for a while.
+            for n in 0..<4 { #expect(ask(wrong, from: "198.51.100.\(10 + n)").status == 401) }
+            #expect(ask(bartender, from: "192.0.2.44").status == 429)
+            // A phone that was already in holds a pass, and carries on.
+            #expect(ask(handed).status == 200 && ask(handed, from: "192.0.2.44").status == 200)
+            // The TV's own network is a different door, with its own count.
+            #expect(ask(bartender, relayed: false).status == 200)
+            // Twenty minutes on, codes work from outside again.
+            #expect(ask(bartender, from: "192.0.2.44", after: 19 * 60).status == 429)
+            #expect(ask(bartender, from: "192.0.2.44", after: 20 * 60 + 1).status == 200)
+        }
+    }
+}

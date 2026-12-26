@@ -15,6 +15,10 @@ is the guide a bar manager follows. When behaviour staff can see changes, update
 - `Tools/` — one-off helpers: `audio/SOURCES.md` (where every sound came from and its licence),
   `qr/` (checks for the coupon QR reader), `blender/`, `icons/`.
 - `docs/profiles/` — venue profiles that can be loaded in the Back Office.
+- `relay/` — the Cloudflare Worker behind a venue's public address (plain JavaScript; Wrangler
+  is its only dev dependency). `node relay/test/check.mjs` checks it; `node relay/test/standin.mjs` runs it
+  locally for the simulator (launch the app with `-relay.address 127.0.0.1:8787`). Deploy only
+  when asked.
 
 ## Build and test
 
@@ -48,6 +52,10 @@ xcodebuild -project GoatRaces.xcodeproj -scheme GoatRaces \
   (`PlayerWebPage`), the staff page (`SettingsWebPage`, at `/office`) and a JSON API.
 - Two staff codes: admin (everything) and bartender (`/api/night`, `/api/race`, `/api/coupons`
   only). New staff routes must be placed on the right side of that line.
+- `RelayLink` keeps a WebSocket open to the relay when the Apple TV has a public address, and
+  answers its requests through the same `SettingsAPI` with `relayed: true`. Anything that trusts
+  the caller's address or the staff codes must say what it does for a relayed caller (see
+  "A public address" in `PLAN.md`).
 - The web pages are single Swift string literals with inline script (the CSP allows nothing
   else). After editing one, extract the `<script>` and run `node --check` on it.
 - `RaceAudio`, `RaceCall`, `VoiceService`: the bugle calls, crowd, bell and the race caller

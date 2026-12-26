@@ -1,0 +1,14 @@
+{
+  "name": "goat-races-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "standin": "node test/standin.mjs",
+    "check": "node test/check.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

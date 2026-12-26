@@ -7,6 +7,8 @@ struct ReadyView: View {
     /// Where the QR code sends phones to pick a goat; nil when phones can't connect.
     var joinURL: String? = nil
     var wifiName = ""
+    /// False when the code leads to a public address, which works from any network.
+    var needsWifi = true
     /// Phones picking for this race; nil in previews.
     var room: PickRoom? = nil
     var rules = HouseRules()
@@ -87,11 +89,7 @@ struct ReadyView: View {
                     .tracking(2)
                     .foregroundStyle(Theme.accent)
                     .fixedSize()
-                step(1, wifiName.isEmpty ? "Join the bar's Wi-Fi" : "Join Wi-Fi: \(wifiName)")
-                step(2, rules.entry == .either ? "Scan the code" : rules.signupOnPhones == .required ? "Scan the code and sign up" : "Scan the code")
-                step(3, rules.entry == .code ? "Enter the code from your server"
-                     : rules.entry == .either ? "Sign up free, or use a code from the bar" : pickStep)
-                if kind != .win, rules.entry != .phones { step(4, pickStep) }
+                ForEach(Array(steps.enumerated()), id: \.offset) { step($0.offset + 1, $0.element) }
                 Text(kind != .win ? (rules.prizesPerRace == 0 ? "Get them right and the coupon is on your phone."
                                      : "Get them right and you're in the draw for the prize.")
                      : rules.prizesPerRace == 0 ? "If it wins, the coupon is on your phone."
@@ -129,6 +127,18 @@ struct ReadyView: View {
     private var lesserTiers: [RaceSettings.PrizeTier] {
         let show = SettingsStore.shared.settings
         return RaceSettings.tiers(kind, prize: show.prizeHeadline, lesser: show.lesserPrizes).filter { $0.right < kind.places }
+    }
+
+    /// What a guest does, in order. Joining the Wi-Fi comes first only where phones have to be
+    /// on the TV's own network to reach it.
+    private var steps: [String] {
+        var list: [String] = []
+        if needsWifi { list.append(wifiName.isEmpty ? "Join the bar's Wi-Fi" : "Join Wi-Fi: \(wifiName)") }
+        list.append(rules.entry != .either && rules.signupOnPhones == .required ? "Scan the code and sign up" : "Scan the code")
+        list.append(rules.entry == .code ? "Enter the code from your server"
+                    : rules.entry == .either ? "Sign up free, or use a code from the bar" : pickStep)
+        if kind != .win, rules.entry != .phones { list.append(pickStep) }
+        return list
     }
 
     private func step(_ number: Int, _ text: String) -> some View {

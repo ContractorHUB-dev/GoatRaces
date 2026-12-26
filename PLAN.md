@@ -274,7 +274,7 @@ How it works (`PickRoom`, driven by `AppCoordinator`):
 
 Limits worth knowing: it is plain HTTP on the local network, so a guest on cellular gets nothing,
 and some guest networks stop devices talking to each other (client isolation), which would block
-it entirely. Reaching phones off the Wi-Fi would need a small hosted relay.
+it entirely. Reaching phones off the Wi-Fi needs a relay: see "A public address" at the end.
 
 Debug: `-autoStartAfter <seconds>` holds the Ready screen that long and then starts the race;
 `-raceWinner <number>` decides which number wins (debug builds only, for demos and recordings;
@@ -676,3 +676,46 @@ character's pool leaning its way. The old joke names are in `GoatNames.retiredNa
 `retiredTaglines`; `GoatNames.refresh` swaps them out once on a TV that still has them
 (`settings.seedVersion` 3) and keeps anything staff typed. With jokes on, a seed character's goat
 is called by the name it runs under (`RaceCommentary.who`); a venue's own character by name.
+
+## A public address, for guests on another network
+
+At the first venue the Apple TVs sit on their own modem and router, so guests' phones can never
+reach port 4628. Rather than open that network, the Apple TV connects *out*: `RelayLink` keeps one
+WebSocket open to a relay on the internet (`relay/`, a Cloudflare Worker with one Durable Object
+per hostname), and the QR code carries the relay's address. A phone's request goes to the relay,
+down the socket as a JSON frame (`RelayExchange`), is answered by the same `SettingsAPI` as a
+local request, and goes back up. The relay decides nothing and stores nothing but a fingerprint
+(SHA-256) of the key of the Apple TV that owns each hostname.
+
+- **One hostname is one venue.** The pages use absolute paths, so a venue is a hostname, not a
+  path. On workers.dev that is the Worker's one address; more venues are more custom domains.
+- **Pairing.** The Apple TV makes a random key once (`RelayKey`, keychain). The first key to
+  reach a hostname owns it; any other is refused (403). `CLAIM_GENERATION` in `wrangler.jsonc`
+  releases every hostname when raised, for a replaced Apple TV.
+- **Device setting, not venue profile.** `SettingsStore.relayAddress` and `outsideStaff` live in
+  user defaults beside the access codes. Launching with `-relay.address <host>` overrides the
+  address for that launch only (the argument domain), which is how the simulator is pointed at
+  `node relay/test/standin.mjs`.
+- **Outside callers.** `SettingsAPI.respond(…, relayed: true)` marks a request as from outside:
+  - *One pick per address* is not applied: the relay sees one address for a whole bar.
+  - *Staff codes* get their own, harder limiter (6 per address, 10 in all, per 20 minutes: 30
+    guesses an hour at a six-digit code). So that one prankster cannot lock the bartender out, a
+    right code typed from outside is answered with an `X-Staff-Pass` header: an HMAC of the role
+    and the current code under a key kept on the Apple TV. The staff page sends the pass from
+    then on; passes skip the limiter, only work from outside, and die when the code is changed.
+  - *How far the staff side opens* is `OutsideStaff`: `.bartender` (default: either code runs the
+    night, nothing else answers), `.everything`, `.nobody`.
+  - A coupon's QR code says `HTTPS://<public host>/R/<code>`.
+- **Keep-alive.** The TV sends "ping" every 20 s; the Durable Object answers "pong" by
+  auto-response without waking. No word for 50 s and the TV reconnects (1, 2, 4 … 30 s apart).
+- **Relay limits.** Bodies over 512 KB are refused at the relay; 96 requests in the air per venue;
+  a phone waits at most 8 s for the TV. Only `x-player`, `x-access-code` and `content-type` go
+  down; only the page-security headers, `Content-Disposition`, `Cache-Control`, `Retry-After` and
+  `X-Staff-Pass` come back. Logging is off: request logs would hold addresses and codes.
+- **Cost shape.** A visible guest page asks every 2 s, so a busy night is a few hundred thousand
+  requests: over the Workers free plan's daily allowance, comfortably inside the paid plan's.
+- **Checks.** `node relay/test/check.mjs` runs the Worker's source against a stand-in for the
+  runtime (no dependencies). `PublicAddressTests` covers the app's side.
+
+Not done: setting the address from the staff web page (it is typed on the TV), a live camera
+scanner for coupons now that the page can be HTTPS, and per-venue provisioning.

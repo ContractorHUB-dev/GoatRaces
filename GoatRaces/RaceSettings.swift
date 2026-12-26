@@ -353,6 +353,26 @@ struct RaceSettings: Codable, Equatable {
     }
 }
 
+/// What staff may do through the public address (the relay), where anyone on the internet can
+/// knock. The codes are six digits, so the door is opened only as far as the venue needs.
+enum OutsideStaff: String, CaseIterable, Identifiable {
+    /// The staff page works on the TV's own network only.
+    case nobody
+    /// Running the night: the next race, starting it, coupons. Either code gets this much and no more.
+    case bartender
+    /// The admin code opens every setting from anywhere, sign-ups included.
+    case everything
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .nobody: "Nothing"
+        case .bartender: "Races and coupons"
+        case .everything: "Every setting"
+        }
+    }
+}
+
 @Observable
 final class SettingsStore {
     static let shared = SettingsStore()
@@ -366,6 +386,20 @@ final class SettingsStore {
         didSet { defaults.set(webEnabled, forKey: Self.webKey) }
     }
 
+    /// The public address phones use where they can't join the TV's own network: a relay on the
+    /// internet that this Apple TV connects out to (`RelayLink`). "" for none. Belongs to this
+    /// Apple TV, not to the venue's profile.
+    var relayAddress: String {
+        didSet { defaults.set(relayAddress, forKey: Self.relayKey) }
+    }
+    /// The address as it will be used, or nil if there is none or it isn't one.
+    var relay: RelayAddress? { RelayAddress(relayAddress) }
+
+    /// How much of the staff page works through the public address.
+    var outsideStaff: OutsideStaff {
+        didSet { defaults.set(outsideStaff.rawValue, forKey: Self.outsideStaffKey) }
+    }
+
     /// The admin code: what a phone has to present before it may read or change anything. Shown on the TV.
     private(set) var accessCode: String
     /// The bartender code: enough to set up and start the next race and to redeem coupons, and
@@ -377,6 +411,8 @@ final class SettingsStore {
     private static let webKey = "settingsWeb.enabled"
     private static let codeKey = "settingsWeb.code"
     private static let staffCodeKey = "settingsWeb.staffCode"
+    private static let relayKey = "relay.address"
+    private static let outsideStaffKey = "relay.staff"
 
     /// Changes one character, then cleans up, as every edit from the TV does.
     func change(_ id: String, _ edit: (inout GoatCharacter) -> Void) {
@@ -424,6 +460,8 @@ final class SettingsStore {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         webEnabled = defaults.object(forKey: Self.webKey) as? Bool ?? true
+        relayAddress = defaults.string(forKey: Self.relayKey) ?? ""
+        outsideStaff = OutsideStaff(rawValue: defaults.string(forKey: Self.outsideStaffKey) ?? "") ?? .bartender
         let admin: String
         if let saved = defaults.string(forKey: Self.codeKey), saved.count == 6 {
             admin = saved

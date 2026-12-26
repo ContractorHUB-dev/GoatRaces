@@ -240,14 +240,25 @@ enum SettingsWebPage {
     $('app').hidden = true; $('login').hidden = false; $('loginError').textContent = message || ''; status('');
   }
 
+  // Through the public address the TV swaps a typed code for a long pass, which this phone
+  // sends from then on: a phone that is in stays in, whatever anyone else types.
+  function keep(response) {
+    var pass = response.headers.get('X-Staff-Pass');
+    if (pass && pass !== code) { code = pass; try { localStorage.setItem('goatCode', code); } catch (e) {} }
+    return response;
+  }
   function call(method, body, path) {
     return fetch(path || '/api/settings', {
       method: method,
       headers: { 'X-Access-Code': code, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined
-    }).then(function (response) {
+    }).then(keep).then(function (response) {
       if (response.status === 401) { showLogin(code ? 'Wrong code. Check the TV.' : ''); throw new Error('code'); }
-      if (response.status === 429) { showLogin('Too many wrong codes. Wait a minute.'); throw new Error('code'); }
+      if (response.status === 429) {
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          showLogin(data.error || 'Too many wrong codes. Wait a minute.'); throw new Error('code');
+        });
+      }
       return response.json().then(function (data) {
         if (!response.ok) { throw new Error(data.error || 'The TV said no.'); }
         return data;
@@ -628,7 +639,7 @@ enum SettingsWebPage {
           if (blob.size > catalog.venueLimits.logoBytes && at < sides.length - 1) { at += 1; attempt(); return; }
           URL.revokeObjectURL(source);
           fetch('/api/logo', { method: 'PUT', headers: { 'X-Access-Code': code, 'Content-Type': 'image/png' }, body: blob })
-            .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+            .then(keep).then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
             .then(function (result) {
               if (result.ok) { take(result.data); note.textContent = 'Logo updated.'; } else { note.textContent = result.data.error || 'The TV said no.'; }
             }).catch(function () { note.textContent = "Can't reach the TV."; });
@@ -687,7 +698,7 @@ enum SettingsWebPage {
   // Coupons guests have won and not used yet.
   function staff(method, path, body) {
     return fetch(path, { method: method, headers: { 'X-Access-Code': code, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); });
+      .then(keep).then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); });
   }
   // The race on the TV: what it is doing, who is in it, and the buttons that drive it.
   var raceShown = '', race = null, pressed = 0, pressedIn = '';

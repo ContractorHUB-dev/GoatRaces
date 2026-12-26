@@ -100,6 +100,8 @@ enum PlayerWebPage {
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
+  // Reached by the public address, the bar's Wi-Fi has nothing to do with it.
+  if (location.protocol === 'https:') { $('net').textContent = "Can't reach the race. Check your connection and try again."; }
   function el(tag, props, children) {
     var node = document.createElement(tag);
     Object.keys(props || {}).forEach(function (key) { node[key] = props[key]; });

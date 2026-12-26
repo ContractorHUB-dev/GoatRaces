@@ -652,7 +652,19 @@ private struct StringListView: View {
 private struct PhoneControlView: View {
     @Bindable var store: SettingsStore
     let server: SettingsServer
-    private var url: String? { server.url }
+
+    /// Whether the public address is up, in words.
+    private var relayStatus: String {
+        guard !store.relayAddress.isEmpty else { return "Not used" }
+        guard store.relay != nil else { return "That isn't an address" }
+        guard store.webEnabled else { return "Off: phones can't connect" }
+        switch server.relay.status {
+        case .off: return "Off"
+        case .connecting: return "Connecting"
+        case .online: return "Connected"
+        case .trying(let why): return why
+        }
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 70) {
@@ -662,7 +674,21 @@ private struct PhoneControlView: View {
                     Button("New bartender code") { store.newStaffCode() }
                     Button("New admin code") { store.newAccessCode() }
                 } footer: {
-                    Text("This switch covers both the page guests use to pick a goat and this staff page. Phones have to be on the same Wi-Fi as this Apple TV. The bartender code is for whoever runs the night: it sets up and starts races and redeems coupons, and opens nothing else. The admin code opens every setting. A new code signs out every phone that had the old one.")
+                    Text("The switch covers the guests' page and the staff page. The bartender code runs the night: next race, start, coupons. The admin code opens every setting. A new code signs out every phone that had the old one.")
+                }
+                Section {
+                    TextField("Public address", text: $store.relayAddress)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    LabeledContent("Connection", value: relayStatus)
+                    Picker("Staff page from outside", selection: $store.outsideStaff) {
+                        ForEach(OutsideStaff.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                } header: {
+                    Text("Guests on another network")
+                } footer: {
+                    Text("Phones normally have to be on this Apple TV's Wi-Fi. If guests can't join it, put a public address here and the QR code sends them there instead, from any network. One pick per address isn't applied that way.")
                 }
             }
 
@@ -671,22 +697,26 @@ private struct PhoneControlView: View {
                     Text("Phones can't connect: no picking goats, no settings page.")
                         .multilineTextAlignment(.center)
                         .font(.title3)
-                } else if case .failed(let reason) = server.status {
+                } else if case .failed(let reason) = server.status, server.publicURL == nil {
                     Text("Couldn't start: \(reason)")
                         .font(.title3)
                         .multilineTextAlignment(.center)
-                } else if let url {
+                } else if let bartender = server.staffURL(admin: false), let admin = server.staffURL(admin: true) {
                     Text("Scan a code, or open")
                         .foregroundStyle(.secondary)
-                    Text("\(url)/office")
+                    Text("\(bartender)/office")
                         .font(.system(size: 34, weight: .semibold, design: .monospaced))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .minimumScaleFactor(0.5)
                     HStack(alignment: .top, spacing: 50) {
-                        door("Bartender", "Next race, start, coupons", code: store.staffCode, url: url)
-                        door("Admin", "Every setting", code: store.accessCode, url: url)
+                        door("Bartender", "Next race, start, coupons", code: store.staffCode, url: bartender)
+                        door("Admin", admin == bartender ? "Every setting" : "Every setting, on this Wi-Fi", code: store.accessCode, url: admin)
                     }
                     .padding(.top, 10)
+                } else if let only = server.publicURL {
+                    Text("Guests go to \(only). The staff page needs this Apple TV's own network, and it isn't on one.")
+                        .font(.title3)
+                        .multilineTextAlignment(.center)
                 } else {
                     Text("This Apple TV isn't on a network.")
                         .font(.title3)
@@ -697,6 +727,7 @@ private struct PhoneControlView: View {
         }
         .navigationTitle("Phone control")
         .onAppear { server.sync() }
+        .onChange(of: store.relayAddress) { _, _ in server.sync() }
     }
 
     /// One way in: who it is for, what it opens, a code to scan and the same code to type.

@@ -32,6 +32,7 @@ struct ContentView: View {
             case .ready:
                 ReadyView(goats: coordinator.lineup, numbersHidden: coordinator.numbersHidden,
                           joinURL: joinURL, wifiName: coordinator.settings.settings.wifiName,
+                          needsWifi: SettingsServer.shared.publicURL == nil,
                           room: coordinator.room, rules: coordinator.settings.settings.rules,
                           onStart: coordinator.startRace, onSettings: { showSettings = true },
                           onPost: { await soundThePost() })

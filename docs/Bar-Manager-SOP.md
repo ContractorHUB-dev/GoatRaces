@@ -12,14 +12,17 @@ their phone. Staff redeem the coupon at the bar.
 ## 1. What you need
 
 - An Apple TV (HD or 4K) that can run **tvOS 18.5 or later**, plugged into the bar TV.
-- The bar's **Wi-Fi**. The Apple TV and every phone that plays must be on the **same** network.
+- The bar's **Wi-Fi**. The Apple TV and every phone that plays must be on the **same** network,
+  unless the Apple TV has been given a **public address** (see "Guests on another network" in
+  section 5).
 - Your own phone, to act as the staff remote.
 - The Apple TV remote.
 
 > **Guest Wi-Fi warning.** Some guest networks stop devices from talking to each other. If phones
 > can join the Wi-Fi but the page never loads, that is usually why. Ask whoever runs the network
 > to turn off "client isolation" (sometimes called "AP isolation"), or put the Apple TV and the
-> guests on a network without it.
+> guests on a network without it. If neither is possible, or the Apple TV is on a separate
+> network altogether, use a public address instead.
 
 ---
 
@@ -68,8 +71,9 @@ Otherwise the screen saver covers the screen between races.
    | **Bartender** | Whoever runs the night | Two tabs. **Winners**: the coupons waiting to be redeemed and the **Scan a winner's code** button. **Settings**: the **Next race** card (goats, length, time to pick, prize, jokes, dice, tight race, winner by the picks, fix, and the Call/Start button). Nothing else. |
    | **Admin** | Owner or manager | Everything: the above plus the venue, the cast, rigging, house rules, the guest list, the caller, profiles and reset. |
 
-3. Scan the QR code you want with your phone's camera (your phone must be on the bar's Wi-Fi),
-   or open the address and type the code. Your phone stays signed in.
+3. Scan the QR code you want with your phone's camera (your phone must be on the bar's Wi-Fi,
+   unless the address shown is the public one), or open the address and type the code. Your
+   phone stays signed in.
 4. To switch a phone from one to the other, scroll to the bottom of the staff page and choose
    **Forget the code on this phone**, then sign in with the other code.
 
@@ -246,6 +250,48 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
 | **Picking goats** | **One pick per phone**, on or off. |
 | **This venue's profile** | Save all settings as a file, or load a saved one. |
 
+### Guests on another network (a public address)
+
+Use this when guests' phones cannot join the network the Apple TV is on: the TVs are on their
+own router, the guest Wi-Fi blocks devices from each other, or you want guests to play on mobile
+data.
+
+Whoever set up Goat Races for you gives you a **public address** (it looks like
+`goats.yourplace.com`). Then:
+
+1. On the Apple TV: Back Office > **Change settings from a phone** > **Guests on another
+   network**. Type the address into **Public address**.
+2. **Connection** should say **Connected** within a few seconds. The Apple TV needs internet
+   access for this, on whatever network it is on.
+3. From now on the QR code on the start screen leads to the public address, and the "Join the
+   bar's Wi-Fi" step is gone from the screen. Guests scan and play from any network.
+
+What changes when a public address is in use:
+
+| | On the Apple TV's own network | Through the public address |
+|---|---|---|
+| Guests | Join the Wi-Fi, scan, pick | Scan, pick |
+| One pick per address | Applied, if it is on | **Not applied.** Every phone on the bar's Wi-Fi looks like one address from outside, so the rule would shut out everyone but the first guest. With sign-up required, each sign-up is still one player. |
+| Staff page | Both codes work as always | Set by **Staff page from outside** (below) |
+| If the internet goes down | Nothing changes | Guests see "The race screen isn't connected right now" until it is back. The TV, the remote and phones on the TV's own network carry on. |
+
+**Staff page from outside** decides how much of the staff page works through the public
+address, where anyone on the internet can try codes:
+
+- **Races and coupons** (as it comes): the bartender's side works from anywhere. The admin code
+  also works, but only as a bartender; every other setting and the sign-up list need a phone on
+  the Apple TV's own network.
+- **Every setting**: the admin code opens everything from anywhere, including downloading the
+  sign-up list. Only choose this if you need it.
+- **Nothing**: the staff page works on the Apple TV's own network only.
+
+Wrong codes typed from outside are limited: ten in twenty minutes and no code is accepted from
+outside for a while. Phones that were already signed in keep working. If that happens, wait, or
+use a phone on the Apple TV's own network. If you think someone is guessing, make new codes
+(**New bartender code**, **New admin code**).
+
+To stop using the public address, clear the **Public address** field.
+
 ### House rules worth understanding
 
 - **Who can pick a goat**
@@ -323,6 +369,8 @@ Handle the list with care:
 | What you see | What to do |
 |---|---|
 | Phone scans the code but the page never loads | Check the phone is on the bar's Wi-Fi, not mobile data. If it is, the network may be blocking devices from reaching each other (see the warning in section 1). |
+| Guest page says "The race screen isn't connected right now" | Only with a public address: the Apple TV has lost its internet connection, or the app is closed. Check **Connection** in Back Office > **Change settings from a phone**. The page retries by itself. |
+| **Connection** says "That address belongs to another Apple TV" | The public address was first used by a different Apple TV (or this one was erased). Ask whoever set it up to release the address. |
 | Guest page says "Can't reach the race" | The phone left the Wi-Fi, or the app is closed on the TV. Reopen the app; the guest reloads the page. |
 | TV says phones can't connect | Back Office > **Change settings from a phone** and switch **Phones can connect** on. If it says the Apple TV isn't on a network, fix the Wi-Fi in the Apple TV's Settings. |
 | Staff page asks for the code again | Someone made a new access code. Read the current one off the TV (Back Office > **Change settings from a phone**). |
@@ -338,10 +386,13 @@ Handle the list with care:
 
 ## 8. Good to know
 
-- **Wi-Fi only.** Guests on mobile data cannot play. Everything runs between the phones and the
-  Apple TV inside the bar; nothing is stored on the internet.
-- **Not encrypted.** What a guest types travels over the bar's Wi-Fi without encryption. Use a
-  Wi-Fi network with a password.
+- **Wi-Fi only, unless there is a public address.** Without one, guests on mobile data cannot
+  play: everything runs between the phones and the Apple TV inside the bar. With one, phones
+  reach the Apple TV through a relay on the internet from any network. The relay passes
+  requests along and stores nothing; the guest list and coupons still live on the Apple TV.
+- **Encryption.** On the bar's Wi-Fi, what a guest types travels without encryption, so use a
+  Wi-Fi network with a password. Through a public address it is encrypted between the phone
+  and the relay, and between the relay and the Apple TV.
 - **The list lives on the Apple TV.** If the Apple TV is erased or replaced, the guest list,
   coupons and settings go with it. Download the sign-up list regularly and save the venue's
   profile (**This venue's profile > Download the profile**).

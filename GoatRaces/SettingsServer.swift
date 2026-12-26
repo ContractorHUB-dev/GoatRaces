@@ -1,4 +1,5 @@
 import CoreImage.CIFilterBuiltins
+import CryptoKit
 import Foundation
 import Network
 import Observation
@@ -29,6 +30,12 @@ import UIKit
 //                                 start: calls the race to the post; once it is called, sends them off now
 //
 // It is plain HTTP on the local network: fine for goat names, not for anything that matters.
+//
+// Where guests can't join that network, the same pages and calls are also reached through a
+// public address: a relay on the internet that this Apple TV connects out to (`RelayLink`, and
+// the Worker in `relay/`). Requests from there are answered here too, marked as from outside:
+// staff codes are throttled harder, how much of the staff side works is a setting, and the
+// one-pick-per-address rule is not applied, because a whole bar shares one address.
 
 struct HTTPRequest: Equatable {
     var method: String
@@ -121,10 +128,11 @@ struct AttemptLimiter {
 
     var perClient = AttemptLimiter.perClient
     var overall = AttemptLimiter.overall
+    var window = AttemptLimiter.window
     private var failures: [(client: String, at: Date)] = []
 
     mutating func isLocked(_ client: String, now: Date) -> Bool {
-        failures.removeAll { now.timeIntervalSince($0.at) > Self.window }
+        failures.removeAll { now.timeIntervalSince($0.at) > window }
         return failures.count >= overall || failures.filter { $0.client == client }.count >= perClient
     }
 
@@ -144,15 +152,41 @@ final class SettingsAPI {
     /// For guests guessing the entry code. Looser than the staff one: a whole bar can sit behind
     /// one address, and honest typos happen.
     private var entryLimiter = AttemptLimiter(perClient: 10, overall: 400)
+    /// For staff codes typed through the public address, where anyone on the internet can guess
+    /// and a whole bar shares one address: ten wrong codes in twenty minutes shuts that door to
+    /// codes (not to phones already in, which hold a pass). That is thirty guesses an hour at a
+    /// one-in-a-million code.
+    private var outsideLimiter = AttemptLimiter(perClient: 6, overall: 10, window: 20 * 60)
+    private let makePassSecret: () -> SymmetricKey
+    private lazy var passSecret = makePassSecret()
+
+    /// True while answering a request that came through the public address (`RelayLink`): the
+    /// caller may be anywhere, and its address is its network's, shared with everyone on it.
+    private var outside = false
+    /// A pass to hand the phone with this answer, because it has just typed a right code from outside.
+    private var handOver: String?
 
     /// `guests` defaults to a list kept in memory only; the app passes the one saved on the device.
-    init(store: SettingsStore, room: PickRoom = .shared, guests: GuestList = GuestList()) {
+    /// `passSecret` signs the passes handed to staff phones outside; the app passes one that lasts.
+    init(store: SettingsStore, room: PickRoom = .shared, guests: GuestList = GuestList(),
+         passSecret: @escaping () -> SymmetricKey = { SymmetricKey(size: .bits256) }) {
         self.store = store
         self.room = room
         self.guests = guests
+        makePassSecret = passSecret
     }
 
-    func respond(to request: HTTPRequest, from client: String, now: Date = Date()) -> HTTPResponse {
+    /// `relayed` says the request came through the public address, not off the local network.
+    func respond(to request: HTTPRequest, from client: String, relayed: Bool = false, now: Date = Date()) -> HTTPResponse {
+        outside = relayed
+        handOver = nil
+        defer { outside = false; handOver = nil }
+        var response = route(request, from: client, now: now)
+        if let handOver, response.status < 400 { response.extraHeaders.append(("X-Staff-Pass", handOver)) }
+        return response
+    }
+
+    private func route(_ request: HTTPRequest, from client: String, now: Date) -> HTTPResponse {
         switch request.path {
         case "/", "/index.html", "/play":
             guard request.method == "GET" else { return .error(405, "Use GET.") }
@@ -225,8 +259,11 @@ final class SettingsAPI {
             guard request.method == "POST" else { return .error(405, "Use POST.") }
             return redeem(request, now: now)
         case "/api/night":
-            if let refusal = refuse(request, from: client, now: now, bartender: true) { return refusal }
-            let role = Self.matches(request.headers["x-access-code"] ?? "", store.accessCode) ? Role.admin : .bartender
+            let role: Role
+            switch staff(request, from: client, now: now) {
+            case .failure(let refused): return refused.response
+            case .success(let who): role = who
+            }
             switch request.method {
             case "GET": return .json(Night(store.settings, role: role))
             case "PATCH", "POST": return changeNight(request, role: role)
@@ -251,7 +288,7 @@ final class SettingsAPI {
             // A coupon's QR code, for the winner's phone to show the bar.
             if let code = Self.couponCode(in: request.path, after: "/coupon/", before: ".png") {
                 guard request.method == "GET" else { return .error(405, "Use GET.") }
-                guard let link = Self.couponLink(code, host: request.headers["host"]), let png = QRCode.image(for: link)?.pngData() else {
+                guard let link = Self.couponLink(code, host: request.headers["host"], secure: outside && store.relay?.secure != false), let png = QRCode.image(for: link)?.pngData() else {
                     return .error(400, "Open this from the address on the TV.")
                 }
                 return HTTPResponse(status: 200, contentType: "image/png", body: png, extraHeaders: [("Cache-Control", "max-age=86400")])
@@ -277,10 +314,10 @@ final class SettingsAPI {
     /// What a coupon's QR code says: the staff page's address for that coupon, at whatever address
     /// the phone reached this Apple TV by. In capitals, which a QR code packs tighter, so the
     /// code is coarser and reads more easily off a phone's screen.
-    static func couponLink(_ code: String, host: String?) -> String? {
+    static func couponLink(_ code: String, host: String?, secure: Bool = false) -> String? {
         guard PickRoom.isCouponCode(code), let host, !host.isEmpty, host.count <= 80,
               host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-:".contains($0)) }) else { return nil }
-        return "HTTP://\(host.uppercased())/R/\(code)"
+        return "\(secure ? "HTTPS" : "HTTP")://\(host.uppercased())/R/\(code)"
     }
 
     /// Who a code lets in as.
@@ -289,22 +326,60 @@ final class SettingsAPI {
     /// Nil if the request carries a code that may make this call: the admin code always, the
     /// bartender code only where `bartender` says so.
     private func refuse(_ request: HTTPRequest, from client: String, now: Date, bartender: Bool = false) -> HTTPResponse? {
-        if limiter.isLocked(client, now: now) {
-            var response = HTTPResponse.error(429, "Too many wrong codes. Wait a minute.")
-            response.extraHeaders.append(("Retry-After", "60"))
-            return response
+        switch staff(request, from: client, now: now) {
+        case .failure(let refused): return refused.response
+        case .success(.admin): return nil
+        case .success(.bartender):
+            if bartender { return nil }
+            return outside && store.outsideStaff != .everything
+                ? .error(403, "From outside the building this page runs the races and nothing else. Every other setting needs the TV's own network.")
+                : .error(403, "That is the bartender code: it runs the races. This needs the admin code.")
+        }
+    }
+
+    private struct Refused: Error { let response: HTTPResponse }
+
+    /// Who is calling, by the code they sent, or why they are turned away.
+    private func staff(_ request: HTTPRequest, from client: String, now: Date) -> Result<Role, Refused> {
+        if outside, store.outsideStaff == .nobody {
+            return .failure(Refused(response: .error(403, "Here the staff page only works on the same network as the TV.")))
         }
         guard let offered = request.headers["x-access-code"], !offered.isEmpty else {
-            return .error(401, "Send the access code shown on the TV as an X-Access-Code header.")
+            return .failure(Refused(response: .error(401, "Send the access code shown on the TV as an X-Access-Code header.")))
         }
-        // Both are compared every time, so the time taken does not say which kind of code it nearly was.
-        let admin = Self.matches(offered, store.accessCode), staff = Self.matches(offered, store.staffCode)
-        if admin { return nil }
-        guard staff else {
-            limiter.recordFailure(client, now: now)
-            return .error(401, "Wrong access code.")
+        var role: Role
+        if outside, offered.count > 6 {
+            // A pass: what a phone outside is handed once it has typed a right code. Far too long
+            // to guess, so it is never counted or locked out, and it dies with the code it came from.
+            let admin = Self.matches(offered, pass(for: .admin)), bartender = Self.matches(offered, pass(for: .bartender))
+            guard admin || bartender else { return .failure(Refused(response: .error(401, "Wrong access code."))) }
+            role = admin ? .admin : .bartender
+        } else {
+            if outside ? outsideLimiter.isLocked(client, now: now) : limiter.isLocked(client, now: now) {
+                var response = HTTPResponse.error(429, outside ? "Too many wrong codes from outside the building. Wait a few minutes, or use the TV's own Wi-Fi."
+                                                               : "Too many wrong codes. Wait a minute.")
+                response.extraHeaders.append(("Retry-After", outside ? "600" : "60"))
+                return .failure(Refused(response: response))
+            }
+            // Both are compared every time, so the time taken does not say which kind of code it nearly was.
+            let admin = Self.matches(offered, store.accessCode), bartender = Self.matches(offered, store.staffCode)
+            guard admin || bartender else {
+                if outside { outsideLimiter.recordFailure(client, now: now) } else { limiter.recordFailure(client, now: now) }
+                return .failure(Refused(response: .error(401, "Wrong access code.")))
+            }
+            role = admin ? .admin : .bartender
+            if outside { handOver = pass(for: role) }
         }
-        return bartender ? nil : .error(403, "That is the bartender code: it runs the races. This needs the admin code.")
+        // From outside, the admin code runs the night like the bartender's unless the venue has opened the rest.
+        if outside, store.outsideStaff != .everything { role = .bartender }
+        return .success(role)
+    }
+
+    /// The pass for whoever holds `role`'s code as it is now. A new code makes every old pass wrong.
+    private func pass(for role: Role) -> String {
+        let code = role == .admin ? store.accessCode : store.staffCode
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(role.rawValue):\(code)".utf8), using: passSecret)
+        return "P" + mac.map { String(format: "%02x", $0) }.joined()
     }
 
     /// The handful of settings that change from one race to the next, and what each can be set
@@ -549,7 +624,9 @@ final class SettingsAPI {
         guard numbers.count == wanted else {
             return .error(400, wanted == 1 ? "Pick one goat." : "This race is \(kind.name.lowercased()) picks: choose \(wanted) goats, in the order they'll finish.")
         }
-        let address = store.settings.onePickPerAddress ? client : nil
+        // Through the public address every phone on the bar's Wi-Fi shows the same address, so the
+        // one-per-address rule would let one guest in and shut out the rest. It applies on the TV's own network only.
+        let address = store.settings.onePickPerAddress && !outside ? client : nil
         switch room.pick(player: player, address: address, numbers: numbers, round: body.round) {
         case nil: return game(for: player, now: now)
         case .badPlayer: return .error(400, "Reload the page and try again.")
@@ -851,11 +928,27 @@ final class SettingsServer {
     /// This device's address on the local network while the server is on, for the QR codes.
     private(set) var address: String?
 
-    /// Where phones should go, e.g. "http://192.168.1.40:4628", or nil if they can't reach us.
-    var url: String? {
+    /// Where guests' phones should go to pick: the public address if this Apple TV has one, or
+    /// its own on the local network. Nil if they can't reach us at all.
+    var url: String? { publicURL ?? localURL }
+
+    /// This Apple TV on its own network, e.g. "http://192.168.1.40:4628".
+    var localURL: String? {
         guard status == .running, let address else { return nil }
         return "http://\(address):\(Self.port)"
     }
+
+    /// The public address, e.g. "https://goats.example.com", for phones that are not on this network.
+    var publicURL: String? { store.webEnabled ? store.relay?.base : nil }
+
+    /// Where a staff phone should go: the public address if that door is open to it, or the local one.
+    func staffURL(admin: Bool) -> String? {
+        if let publicURL, admin ? store.outsideStaff == .everything : store.outsideStaff != .nobody { return publicURL }
+        return localURL
+    }
+
+    /// The connection out to the relay behind the public address.
+    let relay: RelayLink
 
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored private let api: SettingsAPI
@@ -868,7 +961,9 @@ final class SettingsServer {
 
     init(store: SettingsStore) {
         self.store = store
-        api = SettingsAPI(store: store, guests: .shared)
+        let api = SettingsAPI(store: store, guests: .shared, passSecret: RelayKey.passSecret)
+        self.api = api
+        relay = RelayLink { request, client in api.respond(to: request, from: client, relayed: true) }
     }
 
     /// Starts or stops listening to match the "Phone control" switch. Safe to call at any time.
@@ -878,8 +973,10 @@ final class SettingsServer {
         if store.webEnabled {
             address = Self.localAddress()
             start()
+            relay.connect(to: store.relay)
         } else {
             stop()
+            relay.connect(to: nil)
         }
     }
 
