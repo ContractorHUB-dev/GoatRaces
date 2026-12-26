@@ -166,6 +166,7 @@ struct SettingsView: View {
                 Section("The show") {
                     Toggle("Jokes and roasts during the race", isOn: $store.settings.heckling)
                     Toggle("Show the dice rolls", isOn: $store.settings.showDice)
+                    Toggle("Tight race: down to the wire", isOn: $store.settings.tightRace)
                     NavigationLink {
                         CallerView(store: store)
                     } label: {

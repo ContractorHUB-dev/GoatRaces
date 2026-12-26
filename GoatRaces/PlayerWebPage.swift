@@ -45,6 +45,7 @@ enum PlayerWebPage {
   .coupon b { display:block; font-size:26px; line-height:1.15; text-transform:uppercase; margin:4px 0; }
   .coupon code { display:block; font:900 38px/1.1 ui-monospace, Menlo, monospace; letter-spacing:.14em; margin:10px 0 4px; }
   .coupon p { margin:4px 0 0; font-size:14px; color:#5b5140; }
+  .coupon img.qr { display:block; width:230px; height:230px; margin:12px auto 8px; padding:12px; background:#fff; border-radius:12px; image-rendering:pixelated; }
   .coupon.used { background:#2a2a30; color:var(--dim); border-color:var(--line); }
   .coupon.used small, .coupon.used p { color:var(--dim); }
   .coupon.used code { text-decoration:line-through; font-size:24px; }
@@ -234,7 +235,8 @@ enum PlayerWebPage {
         el('b', { textContent: coupon.prize }),
         el('code', { textContent: coupon.code }),
         el('p', { textContent: '#' + coupon.goatNumber + ' ' + coupon.goatName + ' · ' + when }),
-        spent ? null : el('p', { textContent: 'Show this screen to your bartender. A screenshot won\'t work.' + (until ? ' Good until ' + until + '.' : '') })
+        spent ? null : el('img', { className: 'qr', src: '/coupon/' + encodeURIComponent(coupon.code) + '.png', alt: 'QR code for coupon ' + coupon.code }),
+        spent ? null : el('p', { textContent: 'Show this screen to your bartender to scan. A screenshot won\'t work.' + (until ? ' Good until ' + until + '.' : '') })
       ]));
     });
 

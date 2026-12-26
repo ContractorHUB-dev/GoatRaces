@@ -287,8 +287,15 @@ struct RaceView: View {
         }
         withAnimation(.easeOut(duration: 0.5)) { sceneReady = true }
         audio.gather()   // the crowd is in before the bell
-        // The call to the post was sounded on the start screen. Here the field is in the gate:
-        // the caller picks one out and says they are set, then the count, the bell, and they are off.
+        // The call to the post was sounded on the start screen. Picking is over now, and a second,
+        // different bugle call says so and turns the room back to the TV.
+        let bugle = audio.assembly()
+        if bugle > 0 {
+            try? await Task.sleep(nanoseconds: UInt64((bugle + 0.1) * 1_000_000_000))
+            if Task.isCancelled { return }
+        }
+        // Then the field is in the gate: the caller picks one out and says they are set, then
+        // the count, the bell, and they are off.
         if intro.isEmpty {
             try? await Task.sleep(nanoseconds: 900_000_000)
             if Task.isCancelled { return }

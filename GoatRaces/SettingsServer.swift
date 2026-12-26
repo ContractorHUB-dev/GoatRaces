@@ -15,11 +15,13 @@ import UIKit
 // There are two codes. The admin code opens everything below. The bartender code opens only the
 // calls marked (b): running the night, not running the place.
 //   GET   /api/night          (b) { "role": "admin" | "bartender", ...the next race's settings and their choices }
-//   PATCH /api/night          (b) any of { "goats", "raceSeconds", "pickMinutes", "prize", "heckling", "showDice", "byPicks" }
+//   PATCH /api/night          (b) any of { "goats", "raceSeconds", "pickMinutes", "prize", "heckling", "showDice", "byPicks", "tightRace" }
 //   GET   /office                 the Back Office form (asks for the code, then talks to the API)
 //   GET   /api/settings           { "settings": {...}, "catalog": {...} }
 //   PUT   /api/settings           replace the settings with the JSON body
 //   PATCH /api/settings           change only the top-level keys in the JSON body
+//   GET   /coupon/K7WQ2M.png      (no code needed) the QR code a winner's phone shows: it says /r/K7WQ2M at this address
+//   GET   /r/K7WQ2M               the staff page, opened on that coupon
 //   GET   /api/coupons        (b) coupons still to be redeemed
 //   POST  /api/coupons/redeem (b) { "code": "K7WQ2M" }
 //   GET   /api/race           (b) the race on the TV now: where it is, who is running, how many picks
@@ -246,8 +248,39 @@ final class SettingsAPI {
             default: return .error(405, "Use GET, PUT or PATCH.")
             }
         default:
+            // A coupon's QR code, for the winner's phone to show the bar.
+            if let code = Self.couponCode(in: request.path, after: "/coupon/", before: ".png") {
+                guard request.method == "GET" else { return .error(405, "Use GET.") }
+                guard let link = Self.couponLink(code, host: request.headers["host"]), let png = QRCode.image(for: link)?.pngData() else {
+                    return .error(400, "Open this from the address on the TV.")
+                }
+                return HTTPResponse(status: 200, contentType: "image/png", body: png, extraHeaders: [("Cache-Control", "max-age=86400")])
+            }
+            // And where that code takes the phone that scans it: the staff page, which asks for the coupon by its code.
+            if Self.couponCode(in: request.path, after: "/r/", before: "") != nil {
+                guard request.method == "GET" else { return .error(405, "Use GET.") }
+                return .html(SettingsWebPage.html)
+            }
             return .error(404, "Nothing here.")
         }
+    }
+
+    /// The coupon code in a path such as "/coupon/K7WQ2M.png", if what is there could be one.
+    /// Any code of the right shape is answered, so these addresses do not say which coupons exist.
+    static func couponCode(in path: String, after prefix: String, before suffix: String) -> String? {
+        let lower = path.lowercased()
+        guard lower.hasPrefix(prefix), lower.hasSuffix(suffix), lower.count > prefix.count + suffix.count else { return nil }
+        let code = String(path.dropFirst(prefix.count).dropLast(suffix.count)).uppercased()
+        return PickRoom.isCouponCode(code) ? code : nil
+    }
+
+    /// What a coupon's QR code says: the staff page's address for that coupon, at whatever address
+    /// the phone reached this Apple TV by. In capitals, which a QR code packs tighter, so the
+    /// code is coarser and reads more easily off a phone's screen.
+    static func couponLink(_ code: String, host: String?) -> String? {
+        guard PickRoom.isCouponCode(code), let host, !host.isEmpty, host.count <= 80,
+              host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-:".contains($0)) }) else { return nil }
+        return "HTTP://\(host.uppercased())/R/\(code)"
     }
 
     /// Who a code lets in as.
@@ -283,7 +316,7 @@ final class SettingsAPI {
         let event: String
         let goats: Int, raceSeconds: Int, pickMinutes: Int, raceEveryMinutes: Int
         let prize: String
-        let heckling: Bool, showDice: Bool
+        let heckling: Bool, showDice: Bool, tightRace: Bool
         let byPicks: String
         let prizes: [String]
         let fields: [Number], lengths: [Number], pickTimes: [Number]
@@ -299,6 +332,7 @@ final class SettingsAPI {
             prize = settings.prizeHeadline
             heckling = settings.heckling
             showDice = settings.showDice
+            tightRace = settings.tightRace
             byPicks = settings.byPicks.rawValue
             pickFixes = RaceSettings.PickFix.allCases.map { Choice(id: $0.rawValue, name: $0 == .none ? "Off: leave it to the dice" : $0.label) }
             prizes = settings.prizeChoices
@@ -311,7 +345,7 @@ final class SettingsAPI {
     /// Changes some of the next race's settings, each to one of the choices on offer: a
     /// bartender picks from the house's list, and cannot add to it.
     private func changeNight(_ request: HTTPRequest, role: Role) -> HTTPResponse {
-        struct Change: Decodable { let goats: Int?; let raceSeconds: Int?; let pickMinutes: Int?; let prize: String?; let heckling: Bool?; let showDice: Bool?; let byPicks: String? }
+        struct Change: Decodable { let goats: Int?; let raceSeconds: Int?; let pickMinutes: Int?; let prize: String?; let heckling: Bool?; let showDice: Bool?; let byPicks: String?; let tightRace: Bool? }
         guard let change = try? JSONDecoder().decode(Change.self, from: request.body) else { return .error(400, "Send a JSON object.") }
         var next = store.settings
         if let goats = change.goats {
@@ -334,6 +368,7 @@ final class SettingsAPI {
         }
         if let heckling = change.heckling { next.heckling = heckling }
         if let showDice = change.showDice { next.showDice = showDice }
+        if let tight = change.tightRace { next.tightRace = tight }
         if let wanted = change.byPicks {
             guard let rule = RaceSettings.PickFix(rawValue: wanted) else { return .error(400, "Pick one of the ways on the list.") }
             next.byPicks = rule

@@ -1,4 +1,5 @@
 import AVFoundation
+import JavaScriptCore
 import Foundation
 import UIKit
 import Testing
@@ -1416,6 +1417,16 @@ struct HouseRulesTests {
         #expect(room.fixedWinner == nil)
     }
 
+    @Test func thereAreTwoBugleCallsAndTheyAreDifferent() throws {
+        // "First Call" when a race is called, "Assembly" when picking closes: both in the app, and not the same recording.
+        let first = try #require(Bundle.main.url(forResource: "fanfare", withExtension: "wav"))
+        let second = try #require(Bundle.main.url(forResource: "assembly", withExtension: "wav"))
+        let post = try AVAudioPlayer(contentsOf: first), gate = try AVAudioPlayer(contentsOf: second)
+        #expect(try Data(contentsOf: first) != Data(contentsOf: second))
+        #expect((5.0...8.0).contains(gate.duration) && gate.duration < post.duration)
+        #expect(gate.numberOfChannels == 1)
+    }
+
     @Test func theCrowdIsThereFromTheGateAndBuildsToTheWire() {
         // In before the bell, up with it for the break, then never quieter than it was in the gate.
         #expect(RaceAudio.gateCrowd >= 0.2)
@@ -1429,6 +1440,132 @@ struct HouseRulesTests {
             last = level
         }
         #expect(RaceAudio.crowd(run: 1, elapsed: 90) == 1 && RaceAudio.crowd(run: 0.5, elapsed: 45) < 0.5)
+    }
+
+    @Test func aTightRaceComesDownToTheWire() throws {
+        // How far clear the winner is at the line, as the race is drawn.
+        func margin(_ result: RaceResult) -> Double {
+            let timeline = RaceTimeline(result: result, courseLength: 240)
+            let places = timeline.distances(at: timeline.duration)
+            return places[result.winnerIndex] - (places.enumerated().filter { $0.offset != result.winnerIndex }.map(\.element).max() ?? 0)
+        }
+        let config = RaceConfig(goatCount: 6)
+        var loose = 0.0, tight = 0.0, widest = 0.0
+        var winners: Set<Int> = []
+        for _ in 0..<40 {
+            let plain = Rigging.race(config: config, winner: nil)
+            #expect(plain.rigNote == nil)
+            loose += margin(plain)
+            let close = Rigging.race(config: config, winner: nil, tight: true)
+            #expect(close.rigNote == "tight race")
+            #expect(margin(close) >= 0)   // still a winner, and nobody else on the line
+            tight += margin(close)
+            widest = max(widest, margin(close))
+            winners.insert(close.winnerIndex)
+            // It is still an ordinary race off the dice: its seed runs it again exactly.
+            var rng = SeededRNG(seed: close.seed)
+            #expect(RaceEngine(config: config).simulate(rng: &rng).rolls == close.rolls)
+        }
+        // Scene units, where a furlong between two goats is three: a tight race is won by well under a furlong.
+        #expect(tight / 40 < 0.5 * loose / 40, "tight \(tight / 40) against \(loose / 40)")
+        #expect(tight / 40 < 1.0 && widest < 3.0)
+        #expect(winners.count >= 4)   // and it does not choose who wins: over forty races most of the field has
+        // With a goat chosen, that goat still wins, and closely.
+        for goat in [0, 3, 5] {
+            let fixed = Rigging.race(config: config, winner: goat, tight: true, note: "fixed")
+            #expect(fixed.winnerIndex == goat && fixed.rigNote == "fixed; tight race" && margin(fixed) < 3.0)
+        }
+        #expect(Rigging.race(config: config, winner: 2, note: "fixed").rigNote == "fixed")
+
+        // It is one of the night's settings: a bartender can turn it on, and the race that runs is a tight one.
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        let coordinator = AppCoordinator(history: RaceHistory(filename: "test-history-\(UUID().uuidString).json"), settings: store, room: room)
+        let api = SettingsAPI(store: store, room: room)
+        #expect(!store.settings.tightRace)
+        let night = try json(api.respond(to: request("PATCH", "/api/night", code: store.staffCode, body: #"{"tightRace":true}"#), from: "s"))
+        #expect(night["tightRace"] as? Bool == true && store.settings.tightRace)
+        coordinator.startRace()
+        guard case .racing(let run) = coordinator.phase else { Issue.record("the race should be running"); return }
+        #expect(run.rigNote == "tight race" && margin(run) < 3.0)
+        #expect(try JSONDecoder().decode(RaceSettings.self, from: JSONEncoder().encode(store.settings)).tightRace)
+        #expect(try !JSONDecoder().decode(RaceSettings.self, from: Data("{}".utf8)).tightRace)
+        #expect(SettingsWebPage.html.contains("id=\"raceTight\""))
+    }
+
+    @Test func aWinnersCouponCanBeScanned() throws {
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let room = PickRoom()
+        let api = SettingsAPI(store: store, room: room)
+        func get(_ path: String, host: String? = "192.168.145.110:4628", method: String = "GET") -> HTTPResponse {
+            api.respond(to: HTTPRequest(method: method, path: path, headers: host.map { ["host": $0] } ?? [:], body: Data()), from: "g")
+        }
+
+        // What the code on a winner's phone says: the staff page's address for that coupon.
+        #expect(SettingsAPI.couponLink("K7WQ2M", host: "192.168.145.110:4628") == "HTTP://192.168.145.110:4628/R/K7WQ2M")
+        #expect(SettingsAPI.couponLink("K7WQ2M", host: "goat-tv.local:4628") == "HTTP://GOAT-TV.LOCAL:4628/R/K7WQ2M")
+        for host in [nil, "", "evil.example/x?", "a b", "<script>", String(repeating: "a", count: 90)] as [String?] {
+            #expect(SettingsAPI.couponLink("K7WQ2M", host: host) == nil)
+        }
+        #expect(SettingsAPI.couponLink("K7WQ2O", host: "10.0.0.1") == nil)   // no letter O in a coupon code
+        #expect(PickRoom.isCouponCode("K7WQ2M") && !PickRoom.isCouponCode("k7wq2m") && !PickRoom.isCouponCode("K7WQ2") && !PickRoom.isCouponCode("K7WQ2M2"))
+
+        // The picture of it: served to anybody, for any code of the right shape, so it gives nothing away.
+        let picture = get("/coupon/K7WQ2M.png")
+        #expect(picture.status == 200 && picture.contentType == "image/png")
+        #expect(picture.body.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
+        #expect(get("/coupon/k7wq2m.png").body == picture.body)
+        #expect(get("/coupon/ZZZZZZ.png").status == 200)
+        for path in ["/coupon/K7WQ2O.png", "/coupon/.png", "/coupon/K7WQ2M", "/coupon/K7WQ2M22.png", "/coupon/../office.png"] {
+            #expect(get(path).status == 404, "\(path)")
+        }
+        #expect(get("/coupon/K7WQ2M.png", host: nil).status == 400)
+        #expect(get("/coupon/K7WQ2M.png", method: "POST").status == 405)
+
+        // Where it sends the phone that scans it: the staff page, which still wants a code before it does anything.
+        let page = get("/R/K7WQ2M")
+        #expect(page.status == 200 && page.contentType.hasPrefix("text/html"))
+        #expect(page.body == Data(SettingsWebPage.html.utf8) && get("/r/k7wq2m").body == page.body)
+        #expect(get("/r/nothing").status == 404 && get("/r/").status == 404)
+        #expect(api.respond(to: request("POST", "/api/coupons/redeem", body: #"{"code":"K7WQ2M"}"#), from: "g").status == 401)
+
+        // The staff page reads that picture with its own reader: run here as the phone's browser would run it.
+        let html = SettingsWebPage.html
+        #expect(html.contains("var GoatQR") && !html.contains("/*QR-READER*/"))
+        #expect(html.contains("id=\"scanGo\"") && html.contains("capture=\"environment\"") && html.contains("id=\"tabWinners\"") && html.contains("id=\"tabSettings\""))
+        #expect(html.contains("body.bartender.tab-winners main > section.settingsTab"))
+        let js = try #require(JSContext())
+        js.evaluateScript(QRReaderScript.js)
+        #expect(js.exception == nil)
+        func read(_ png: Data) throws -> String? {
+            let image = try #require(UIImage(data: png)?.cgImage)
+            let w = image.width, h = image.height
+            var pixels = [UInt8](repeating: 0, count: w * h)
+            let context = try #require(CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                                 bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            js.setObject(pixels.map { Int($0) }, forKeyedSubscript: "pixels" as NSString)
+            let said = try #require(js.evaluateScript("GoatQR.read(Uint8ClampedArray.from(pixels), \(w), \(h))"))
+            #expect(js.exception == nil)
+            return said.isNull || said.isUndefined ? nil : said.toString()
+        }
+        for (code, host) in [("K7WQ2M", "192.168.145.110:4628"), ("ABCDEF", "10.0.0.2:4628"), ("Z9Y8X7", "255.255.255.255:65535"), ("QRSTUV", "goat-races-tv.local:4628")] {
+            let png = get("/coupon/\(code).png", host: host).body
+            #expect(try read(png) == "HTTP://\(host.uppercased())/R/\(code)")
+        }
+        // The codes the TV shows read too, and a picture with no code in it reads as nothing.
+        let office = try #require(QRCode.image(for: "http://192.168.145.110:4628/office#123456")?.pngData())
+        #expect(try read(office) == "http://192.168.145.110:4628/office#123456")
+        #expect(try read(VenueLogo.png(for: store.settings.venue)) == nil)
+
+        // The winner's own page shows the code, and only on a coupon that can still be used.
+        #expect(PlayerWebPage.html.contains("'/coupon/' + encodeURIComponent(coupon.code) + '.png'"))
     }
 
     @Test func thePicksCanDecideTheWinner() throws {
@@ -1585,7 +1722,7 @@ struct HouseRulesTests {
         #expect(try json(ask("GET", "/api/night", code: admin))["role"] as? String == "admin")
         // It is told the choices and nothing more: no cast, no odds, no codes, no key.
         #expect(Set(night.keys) == ["role", "event", "goats", "raceSeconds", "pickMinutes", "raceEveryMinutes", "prize", "heckling", "showDice",
-                                    "byPicks", "prizes", "fields", "lengths", "pickTimes", "pickFixes"])
+                                    "byPicks", "tightRace", "prizes", "fields", "lengths", "pickTimes", "pickFixes"])
         let text = String(decoding: ask("GET", "/api/night", code: bartender).body, as: UTF8.self)
         #expect(!text.contains(admin) && !text.contains(bartender))
 

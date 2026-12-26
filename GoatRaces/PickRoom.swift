@@ -259,9 +259,17 @@ final class PickRoom {
 
     // MARK: Private
 
-    /// Six characters that are hard to misread across a bar (no 0/O, 1/I/L).
+    /// What coupon codes are made of: nothing that is hard to tell apart across a bar (no 0/O, 1/I/L).
+    static let codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+    /// Whether this could be a coupon's code: says nothing about whether there is such a coupon.
+    static func isCouponCode(_ text: String) -> Bool {
+        text.count == 6 && text.allSatisfy { codeAlphabet.contains($0) }
+    }
+
+    /// Six characters that are hard to misread across a bar.
     private func newCode() -> String {
-        let alphabet = Array("ABCDEFGHJKMNPQRSTUVWXYZ23456789")
+        let alphabet = Array(Self.codeAlphabet)
         var rng = SystemRandomNumberGenerator()
         while true {
             let code = String((0..<6).map { _ in alphabet.randomElement(using: &rng)! })

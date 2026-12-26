@@ -1,7 +1,10 @@
 /// The staff page served at "/office". One file, no outside resources; it talks to /api/settings.
 /// Everything typed by staff is put on the page as text, never as HTML.
 enum SettingsWebPage {
-    static let html = #"""
+    /// The page as served: one file, with the QR code reader put in where the script asks for it.
+    static let html = template.replacingOccurrences(of: "/*QR-READER*/", with: QRReaderScript.js)
+
+    private static let template = #"""
 <!doctype html>
 <html lang="en">
 <head>
@@ -54,8 +57,19 @@ enum SettingsWebPage {
   .pair { display:flex; gap:10px; align-items:center; }
   button.go { display:block; width:100%; margin-top:14px; min-height:60px; font-size:20px; font-weight:800; }
   button.go:disabled { background:#2a2a30; color:var(--dim); border:1px solid var(--line); }
-  /* Signed in with the bartender code: the race, the coupons, and nothing else. */
+  /* Signed in with the bartender code: the race, the coupons, and nothing else, on two tabs. */
   body.bartender main > section:not(.night), body.bartender .adminOnly { display:none; }
+  body.bartender.tab-winners main > section.settingsTab, body.bartender.tab-settings main > section.winnersTab { display:none; }
+  #tabs { display:flex; gap:8px; margin-bottom:16px; }
+  #tabs button { flex:1; min-height:52px; font-size:17px; font-weight:800; background:#2a2a30; color:var(--dim); border:1px solid var(--line); border-radius:12px; }
+  #tabs button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .said { border-radius:12px; padding:14px; margin:14px 0 4px; border:1px solid var(--line); background:#2a2a30; }
+  .said b { display:block; font-size:19px; }
+  .said.good { background:#1c3a26; border-color:#2f6a3f; color:#c4f3cf; }
+  .said.bad { background:#3a2020; border-color:#6a3030; color:#ffb3a6; }
+  .said.good .label, .said.bad .label { color:inherit; opacity:.85; }
+  .said .pair { margin-top:12px; }
+  .said .pair button { flex:1; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -72,12 +86,14 @@ enum SettingsWebPage {
 </div>
 
 <main id="app" hidden>
-  <section class="night">
+  <nav id="tabs" hidden><button id="tabWinners">Winners</button><button id="tabSettings">Settings</button></nav>
+  <section class="night settingsTab">
     <h2>Next race</h2>
     <p class="note" id="raceNow">Checking the TV…</p>
     <div id="raceSetup"></div>
     <div class="row"><span>Jokes and roasts in the call</span><input type="checkbox" id="raceJokes"></div>
     <div class="row"><span>Show the dice rolls</span><input type="checkbox" id="raceDice"></div>
+    <div class="row"><span>Tight race: down to the wire</span><input type="checkbox" id="raceTight"></div>
     <div id="racePicks"></div>
     <p class="note" id="racePicksNote"></p>
     <p class="note" id="raceCounts"></p>
@@ -86,10 +102,13 @@ enum SettingsWebPage {
     <button class="go" id="raceGo" disabled>Start the race</button>
     <p class="note" id="raceSaid"></p>
   </section>
-  <section class="night">
+  <section class="night winnersTab" id="winners">
     <h2>Coupons to redeem</h2>
-    <p class="note">Match the code on the guest's phone, then redeem it here. Their phone flips to Redeemed, so a screenshot can't be used twice.</p>
-    <div id="coupons"></div>
+    <p class="note">Scan the code on the winner's phone, or match their code in the list and redeem it there. Their phone flips to Redeemed, so a screenshot can't be used twice.</p>
+    <button class="go" id="scanGo">Scan a winner's code</button>
+    <input type="file" id="scanFile" accept="image/*" capture="environment">
+    <div id="scanSaid" class="said" hidden></div>
+    <div id="coupons" style="margin-top:14px"></div>
   </section>
   <section>
     <h2>Prize</h2>
@@ -180,7 +199,7 @@ enum SettingsWebPage {
     <p class="note">Replaces everything with a clean slate under the new name: no cast yet (generic goats fill the lanes until you add your own people), generic signs on the course, a sign-style logo made from the name, jokes kept clean. Coupons already won and guest sign-ups are not touched.</p>
     <div class="add"><input id="newVenue" type="text" autocomplete="off" placeholder="The new venue's name"><button id="startVenue">Start</button></div>
   </section>
-  <section class="night">
+  <section class="night settingsTab">
     <p class="note">Changes take effect from the next race.</p>
     <p class="note" id="modeNote" hidden>This phone is signed in with the bartender code: it can set up and start races and redeem coupons. Every other setting needs the admin code.</p>
     <button class="quiet adminOnly" id="reset">Reset to the original cast and settings</button>
@@ -189,10 +208,14 @@ enum SettingsWebPage {
 </main>
 
 <script>
+/*QR-READER*/
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var code = '';
+  // Opened by scanning a winner's coupon with the phone's own camera: /r/ and the coupon's code.
+  var arrived = /^\/r\/([a-z0-9]{6})$/i.exec(location.pathname), waiting = arrived ? arrived[1].toUpperCase() : '';
+  if (arrived) { history.replaceState(null, '', '/office' + location.hash); }
   try { code = localStorage.getItem('goatCode') || ''; } catch (e) {}
   if (location.hash.length > 1) {
     code = decodeURIComponent(location.hash.slice(1));
@@ -242,7 +265,14 @@ enum SettingsWebPage {
     status('Loading…');
     call('GET', null, '/api/night').then(function (data) {
       role = data.role;
-      document.body.className = role === 'admin' ? '' : 'bartender';
+      document.body.classList.toggle('bartender', role !== 'admin');
+      $('tabs').hidden = role === 'admin';
+      if (role !== 'admin') {
+        var kept = '';
+        try { kept = localStorage.getItem('goatTab') || ''; } catch (e) {}
+        tabKept = kept !== '';
+        selectTab(kept === 'winners' ? 'winners' : 'settings', true);
+      }
       $('mode').textContent = role === 'admin' ? 'Back Office' : 'Race night';
       $('modeNote').hidden = role === 'admin';
       if (role !== 'admin') { takeNight(data); status('Connected'); return null; }
@@ -274,6 +304,7 @@ enum SettingsWebPage {
       choose('Prize', view.prizes.map(function (prize) { return { id: prize, name: prize }; }), prizeNow, function (value) { change({ prize: value }); }));
     $('raceDice').checked = view.showDice === true;
     $('raceJokes').checked = view.heckling !== false;
+    $('raceTight').checked = view.tightRace === true;
     var rule = view.byPicks || 'none';
     $('racePicks').replaceChildren(choose('Winner by the picks', view.pickFixes, rule, function (value) { change({ byPicks: value }); }));
     $('racePicksNote').textContent = rule === 'none' ? ''
@@ -447,7 +478,7 @@ enum SettingsWebPage {
     showNight({ goats: rules.goats, raceSeconds: rules.raceSeconds, pickMinutes: rules.pickMinutes, raceEveryMinutes: rules.raceEveryMinutes,
                 prize: catalog.prize, prizes: catalog.prizes, heckling: settings.heckling, showDice: settings.showDice,
                 fields: catalog.fields, lengths: catalog.lengths, pickTimes: catalog.pickTimes,
-                byPicks: settings.byPicks, pickFixes: catalog.pickFixes }, function (change) {
+                byPicks: settings.byPicks, pickFixes: catalog.pickFixes, tightRace: settings.tightRace }, function (change) {
       // With the admin code these are ordinary settings, saved with the rest.
       if ('goats' in change) { rules.goats = change.goats; }
       if ('raceSeconds' in change) { rules.raceSeconds = change.raceSeconds; }
@@ -456,6 +487,7 @@ enum SettingsWebPage {
       if ('heckling' in change) { settings.heckling = change.heckling; }
       if ('showDice' in change) { settings.showDice = change.showDice; }
       if ('byPicks' in change) { settings.byPicks = change.byPicks; }
+      if ('tightRace' in change) { settings.tightRace = change.tightRace; }
       save();
     });
     $('title').textContent = venue.event;
@@ -698,12 +730,117 @@ enum SettingsWebPage {
   setInterval(loadRace, 2000);
   $('raceDice').onchange = function () { changeNight({ showDice: $('raceDice').checked }); };
   $('raceJokes').onchange = function () { changeNight({ heckling: $('raceJokes').checked }); };
+  $('raceTight').onchange = function () { changeNight({ tightRace: $('raceTight').checked }); };
+
+  // The bartender's two tabs: the winners to pay out, and the next race.
+  var tabKept = true;
+  function selectTab(name, quietly) {
+    document.body.classList.toggle('tab-winners', name === 'winners');
+    document.body.classList.toggle('tab-settings', name !== 'winners');
+    $('tabWinners').className = name === 'winners' ? 'on' : '';
+    $('tabSettings').className = name === 'winners' ? '' : 'on';
+    if (!quietly) { tabKept = true; try { localStorage.setItem('goatTab', name); } catch (e) {} }
+  }
+  $('tabWinners').onclick = function () { selectTab('winners'); };
+  $('tabSettings').onclick = function () { selectTab('settings'); };
+
+  // What a scan or a redemption came to, said large where the bartender is looking.
+  function say(kind, title, detail, buttons) {
+    var box = $('scanSaid');
+    box.hidden = false;
+    box.className = 'said ' + kind;
+    box.replaceChildren(el('b', { textContent: title }));
+    if (detail) { box.append(el('div', { className: 'label', textContent: detail })); }
+    if (buttons) { box.append(el('div', { className: 'pair' }, buttons)); }
+  }
+  function redeemCoupon(coupon) {
+    return staff('POST', '/api/coupons/redeem', { code: coupon }).then(function (result) {
+      if (result.ok) {
+        var done = result.data.redeemed;
+        say('good', 'Redeemed ✓ ' + done.prize, done.code + ' · #' + done.goatNumber + ' ' + done.goatName);
+      } else { say('bad', result.data.error || 'The TV said no.', 'Coupon ' + coupon); }
+      couponsShown = ''; loadCoupons();
+    }).catch(function () { say('bad', "Can't reach the TV", 'Check the Wi-Fi and try again.'); });
+  }
+  // The coupon a QR code is for: its text is this page's /R/ address ending in the code, or the code alone.
+  function couponIn(text) {
+    var found = /(?:^|\/R\/)([A-Z0-9]{6})$/i.exec((text || '').trim());
+    return found ? found[1].toUpperCase() : '';
+  }
+  // A photo as greys, no more than `most` pixels on its long side: plenty for a code, and quick to search.
+  function greys(file, most) {
+    return new Promise(function (resolve, reject) {
+      var image = new Image(), address = URL.createObjectURL(file);
+      image.onerror = function () { URL.revokeObjectURL(address); reject(new Error('photo')); };
+      image.onload = function () {
+        var scale = Math.min(1, most / Math.max(image.naturalWidth, image.naturalHeight));
+        var w = Math.max(1, Math.round(image.naturalWidth * scale)), h = Math.max(1, Math.round(image.naturalHeight * scale));
+        // Shrunk by halves first: one big step skips pixels and leaves ripples across a photo of a screen.
+        var source = image, sw = image.naturalWidth, sh = image.naturalHeight;
+        while (sw / 2 >= w * 1.2) {
+          var half = document.createElement('canvas');
+          half.width = sw = Math.round(sw / 2); half.height = sh = Math.round(sh / 2);
+          half.getContext('2d').drawImage(source, 0, 0, sw, sh);
+          source = half;
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        var context = canvas.getContext('2d');
+        context.drawImage(source, 0, 0, w, h);
+        URL.revokeObjectURL(address);
+        var rgba = context.getImageData(0, 0, w, h).data, grey = new Uint8ClampedArray(w * h);
+        for (var i = 0; i < w * h; i++) { grey[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]; }
+        resolve({ grey: grey, w: w, h: h });
+      };
+      image.src = address;
+    });
+  }
+  // A page on plain HTTP is given no live camera, so the phone takes a photo and the code is read out of it.
+  $('scanGo').onclick = function () { $('scanFile').value = ''; $('scanFile').click(); };
+  $('scanFile').onchange = function () {
+    var file = $('scanFile').files[0];
+    if (!file) { return; }
+    say('', 'Reading the photo…');
+    // At two sizes: a code that is small in the photo reads better large, a soft one better small.
+    greys(file, 1000).then(function (photo) {
+      var text = GoatQR.read(photo.grey, photo.w, photo.h);
+      return text !== null ? text : greys(file, 1600).then(function (larger) { return GoatQR.read(larger.grey, larger.w, larger.h); });
+    }).then(function (text) {
+      var coupon = couponIn(text);
+      if (text === null) {
+        say('bad', "Couldn't find a code in that photo", "Fill most of the picture with the code on the winner's phone, hold still, and try again. Or match their code in the list below.");
+      } else if (!coupon) { say('bad', "That isn't a coupon", 'The code in the photo is for something else.'); }
+      else { return redeemCoupon(coupon); }
+    }).catch(function () { say('bad', "Couldn't open that photo", 'Try again.'); });
+  };
+  // Arrived by scanning a coupon with the phone's own camera: show it, and redeem on a tap.
+  function offer(coupons) {
+    if (!waiting) { return; }
+    var wanted = waiting, match = coupons.filter(function (coupon) { return coupon.code === wanted; })[0];
+    waiting = '';
+    selectTab('winners', true);
+    if (!match) {
+      say('bad', 'Coupon ' + wanted + ' is not waiting to be redeemed', 'It was redeemed already, it has run out, or it is not one of ours.');
+    } else {
+      var yes = el('button', { textContent: 'Redeem' }), no = el('button', { className: 'quiet', textContent: 'Not now' });
+      yes.onclick = function () { redeemCoupon(wanted); };
+      no.onclick = function () { $('scanSaid').hidden = true; };
+      no.style.marginTop = '0';
+      say('', match.prize, 'Coupon ' + match.code + ' · #' + match.goatNumber + ' ' + match.goatName, [yes, no]);
+    }
+    $('winners').scrollIntoView();
+  }
 
   var couponsShown = '';
   function loadCoupons() {
     if ($('app').hidden) { return; }
     staff('GET', '/api/coupons').then(function (result) {
       if (!result.ok) { return; }
+      var count = result.data.coupons.length;
+      $('tabWinners').textContent = 'Winners' + (count ? ' (' + count + ')' : '');
+      // First time on this phone: start on whichever tab has something to do.
+      if (!tabKept) { tabKept = true; selectTab(count ? 'winners' : 'settings', true); }
+      offer(result.data.coupons);
       var text = JSON.stringify(result.data);
       if (text === couponsShown) { return; }
       couponsShown = text;

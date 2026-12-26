@@ -107,6 +107,21 @@ final class RaceAudio: NSObject {
         return shots["fanfare"]?.duration ?? 0
     }
 
+    /// The second bugle call, "Assembly": picking is over and the field is going in. A different
+    /// call from the first, so the room can tell "pick now" from "too late, watch". Returns how
+    /// long it runs, so the caller can wait for it; 0 if the sounds are off.
+    @discardableResult
+    func assembly() -> Double {
+        guard settings.sounds else { return 0 }
+        // A race sent off while the first call is still sounding: that one makes way.
+        if let first = shots["fanfare"], first.isPlaying {
+            first.setVolume(0, fadeDuration: 0.15)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { first.stop() }
+        }
+        play("assembly", volume: 0.9)
+        return shots["assembly"]?.duration ?? 0
+    }
+
     /// The call to the post, on the start screen: the bugle, then what the caller has to say
     /// about it. Ends early if the race starts (or the screen goes) while it is still talking.
     func callToPost(_ lines: [RaceIntroLine], settings: RaceCallSettings) async {

@@ -575,7 +575,8 @@ left, **Fix this race for**, and one button that does the next thing: **Call to 
     start screen         .ready / .open                        bugle, the caller's welcome and "two minutes to post",
       |                                                        the code to scan, the clock (room.startsAt)
       | the clock runs out, Start on the TV, or Start again on the staff page   (startRace)
-    race screen          .racing                               in the gate: one to watch, "they're in the gate",
+    race screen          .racing                               a second bugle call ("Assembly", `RaceAudio.assembly`), then
+      |                                                        in the gate: one to watch, "they're in the gate",
       |                                                        3-2-1, the bell, and they are off
     winner screen        .winner / .finished                   then back to the logo by itself
 
@@ -620,3 +621,31 @@ race, then the picks, then the odds on characters, then dice. Unlike a rig on a 
 follows the number, so nothing is covered or redealt for it; instead guests' `backers` counts
 are withheld (`/api/game`) while it is on. Staff see counts per goat on `/api/race`. It is one
 of the night settings (`/api/night`), so the bartender code can change it.
+
+## The bartender's tabs, and scanning a coupon
+
+With the bartender code the staff page is two tabs (`body.bartender.tab-winners` /
+`.tab-settings`): **Winners** (coupons to redeem, the scan button) and **Settings** (the Next
+race card). The admin page is not tabbed and has the same scan button.
+
+A winner's coupon on the guest page shows a QR code (`GET /coupon/<code>.png`, made for any code
+of the right shape, so it is no oracle for which coupons exist). It says
+`HTTP://<HOST>/R/<CODE>`, in capitals so CoreImage packs it as a 25-module code. Two ways to use it:
+
+- **Scan a winner's code** on the staff page: a file input with `capture`, so the phone takes a
+  photo; `GoatQR.read` (`QRReaderScript.swift`, put into the page where the template says
+  `/*QR-READER*/`) finds the code in it and the page redeems the coupon. This is a photo and
+  our own reader because a page on plain HTTP gets neither `getUserMedia` nor `BarcodeDetector`.
+  `Tools/qr` checks the reader on made-up photographs; the app's tests run it in JavaScriptCore
+  on the codes the app serves. It has not been tried with a real phone camera.
+- The phone's own camera app: the link opens `/r/<code>`, which serves the staff page; the page
+  shows that coupon with a Redeem button (it does not redeem just by being opened).
+
+## Tight race
+
+`RaceSettings.tightRace` (a night setting). `Rigging.race(tight:)` rolls up to
+`Rigging.tightField` real dice races (all won by the chosen goat, if one is chosen) and runs the
+one `Rigging.closeness` scores highest: the winner's margin at the wire as `RaceTimeline` draws
+it, how level it was late on, and how many others are within a furlong. With no goat chosen the
+winner is still uniform, because the score does not care which goat it is. The history note is
+"tight race", or the rig's own note with "; tight race" added.

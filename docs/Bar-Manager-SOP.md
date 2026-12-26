@@ -65,7 +65,7 @@ Otherwise the screen saver covers the screen between races.
 
    | Code | For | What it opens |
    |---|---|---|
-   | **Bartender** | Whoever runs the night | The **Next race** card (goats, length, time to pick, prize, jokes, dice, fix, and the Call/Start button) and **Coupons to redeem**. Nothing else. |
+   | **Bartender** | Whoever runs the night | Two tabs. **Winners**: the coupons waiting to be redeemed and the **Scan a winner's code** button. **Settings**: the **Next race** card (goats, length, time to pick, prize, jokes, dice, tight race, winner by the picks, fix, and the Call/Start button). Nothing else. |
    | **Admin** | Owner or manager | Everything: the above plus the venue, the cast, rigging, house rules, the guest list, the caller, profiles and reset. |
 
 3. Scan the QR code you want with your phone's camera (your phone must be on the bar's Wi-Fi),
@@ -136,7 +136,12 @@ Between races the TV shows the logo screen, with nothing to pick.
 **Setting up a race in ten seconds.** The **Next race** card at the top of the staff page has
 the things that change from race to race: how many goats, how long it runs, how long guests get to pick, the prize, whether
 the caller tells jokes (switch **Jokes and roasts in the call** off for a straight race call),
-whether the dice rolls are shown, and **Fix this race for**, which makes one goat win this race only.
+whether the dice rolls are shown, **Tight race**, and **Fix this race for**, which makes one goat win this race only.
+
+**Tight race: down to the wire** makes every race a close one. The app runs a batch of real dice
+races and shows the one with the closest finish, so the winner gets there by a nose instead of
+by daylight. It does not change who wins: with nothing rigged, every goat is still as likely as
+any other. It stays on until you turn it off.
 It also shows how many picks are in. You never need the Apple TV remote between races.
 
 **Winner by the picks** decides the race by how many phones picked each goat, counted at the
@@ -166,9 +171,22 @@ A change you make during a race (prize, rules, names) takes effect from the **ne
 ### Redeeming a coupon
 
 1. The guest shows the coupon on their phone. It must be the live page, not a screenshot.
-2. On the staff page, under **Coupons to redeem**, find the matching six-character code.
-3. Tap **Redeem**, then tap again. The guest's phone changes to **Redeemed**.
-4. Hand over the prize.
+2. On the staff page (the **Winners** tab with the bartender code), tap **Scan a winner's
+   code**. Your phone's camera opens: take a photo of the square code on the guest's coupon,
+   filling most of the picture with it, and tap **Use Photo**. The page reads the code and
+   redeems the coupon, and says so in green. If it cannot read the photo, it says so: try
+   again, or use step 3.
+3. Or find the matching six-character code in the list under **Coupons to redeem**, tap
+   **Redeem**, then tap again.
+4. Either way the guest's phone changes to **Redeemed**.
+
+You can also point your phone's ordinary Camera app at the guest's code and tap the link it
+offers: the staff page opens on that coupon with a **Redeem** button. (A guest who scans a
+coupon just gets the staff sign-in page, which wants your code.)
+
+Why a photo and not a live scanner: the staff page is served by the Apple TV over the bar's
+Wi-Fi without encryption, and phone browsers only allow a live camera view on encrypted pages.
+5. Hand over the prize.
 
 A coupon can be redeemed once. Unredeemed coupons expire after the time set in **House rules**
 (30 days unless you change it). You can also redeem from the TV: Back Office > **Coupons to redeem**.
@@ -216,7 +234,7 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
 
 ### The race caller and sound
 
-Each race has a bugle call, a starting bell, hooves and a crowd, and a caller who describes the
+Each race has two bugle calls, a starting bell, hooves and a crowd, and a caller who describes the
 race: who breaks first, who takes the lead, the stretch and the winner. Every line is also shown
 on screen as a caption.
 
@@ -227,7 +245,7 @@ on screen as a caption.
   on the TV: Back Office > **The show** > **Race caller and sound**. Choose **Hear a sample** to
   check it. Without a key the race still has captions and sound effects.
 - **The voice** starts as "Racecaller" when the ElevenLabs account has a voice with that name; otherwise as "David - Sports Arena Announcer", which needs a paid ElevenLabs plan. On a free account another voice calls instead and this page says why. If the key or the credit runs out, the Apple TV's own voice takes over so a race is never silent.
-- **When a race is called**, after the bugle, the caller welcomes the room, names the prize and says how long there is to pick. **In the gate**, just before the bell, the caller picks out one goat to watch.
+- **When a race is called**, after the bugle, the caller welcomes the room, names the prize and says how long there is to pick. **When picking closes**, a second, different bugle call ("Assembly") says so and turns the room back to the TV. **In the gate**, just before the bell, the caller picks out one goat to watch.
 - **Energy** sets how fast and excited the call is: Lively, Hyped or Flat out. Whatever you pick, the call builds like a big race: it starts measured and gets quicker and louder with every line, shouting down the stretch, with one big call on the line that says how it was won. If the early part is too quiet for your room, turn the TV up rather than the Energy.
 - If the caller sounds slow, it is the voice. On the same page choose **Find an announcer
   voice**: press a voice once to hear it, press it again to use it. It is added to the

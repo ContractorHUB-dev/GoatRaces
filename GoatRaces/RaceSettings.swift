@@ -73,6 +73,8 @@ struct RaceSettings: Codable, Equatable {
     var showDice = false
     /// Whether the winner is decided by how many phones picked each goat, and how.
     var byPicks: PickFix = .none
+    /// Whether races are picked to come down to the wire (`Rigging.race(tight:)`).
+    var tightRace = false
     /// What the next race is for. Blank means `fallbackPrize`.
     var prize = ""
     /// Prizes staff keep on hand, to switch between without typing.
@@ -124,6 +126,7 @@ struct RaceSettings: Codable, Equatable {
         heckling = try c.decodeIfPresent(Bool.self, forKey: .heckling) ?? true
         showDice = try c.decodeIfPresent(Bool.self, forKey: .showDice) ?? false
         byPicks = (try? c.decodeIfPresent(PickFix.self, forKey: .byPicks)) ?? .none
+        tightRace = try c.decodeIfPresent(Bool.self, forKey: .tightRace) ?? false
         prize = try c.decodeIfPresent(String.self, forKey: .prize) ?? ""
         prizes = try c.decodeIfPresent([String].self, forKey: .prizes) ?? Self.starterPrizes
         wifiName = try c.decodeIfPresent(String.self, forKey: .wifiName) ?? ""
@@ -213,6 +216,7 @@ struct RaceSettings: Codable, Equatable {
         clean.heckling = heckling
         clean.showDice = showDice
         clean.byPicks = byPicks
+        clean.tightRace = tightRace
         clean.prize = Self.clip(prize, to: Self.maxPrizeLength) ?? ""
         var listed: Set<String> = []
         clean.prizes = Array(prizes.compactMap { Self.clip($0, to: Self.maxPrizeLength) }
@@ -452,16 +456,55 @@ enum Rigging {
 
     /// A real dice race, re-rolled until the chosen goat wins it. The result is an ordinary
     /// `RaceResult` (its seed replays it exactly), marked as rigged in the history.
-    static func race(config: RaceConfig, winner: Int?, note: String? = nil, attempts: Int = 4000) -> RaceResult {
+    ///
+    /// `tight` asks for a finish that comes down to the wire: of a batch of real races (all won
+    /// by the chosen goat, if one is chosen) the closest is the one that is run. It does not
+    /// change who wins: with no goat chosen every goat is still as likely as any other.
+    static func race(config: RaceConfig, winner: Int?, tight: Bool = false, note: String? = nil, attempts: Int = 4000) -> RaceResult {
         var result = roll(config)
-        guard let winner else { return result }
         var tries = 1
-        while result.winnerIndex != winner, tries < attempts {
+        while let winner, result.winnerIndex != winner, tries < attempts {
             result = roll(config)
             tries += 1
         }
-        result.rigNote = note ?? "rigged"
+        if tight, winner == nil || result.winnerIndex == winner {
+            var best = closeness(of: result), kept = 1
+            while kept < tightField, tries < attempts {
+                let other = roll(config)
+                tries += 1
+                guard winner == nil || other.winnerIndex == winner else { continue }
+                kept += 1
+                let score = closeness(of: other)
+                if score > best { best = score; result = other }
+            }
+        }
+        if winner != nil {
+            result.rigNote = (note ?? "rigged") + (tight ? "; tight race" : "")
+        } else if tight {
+            result.rigNote = "tight race"
+        }
         return result
+    }
+
+    /// How many races a tight race is the closest of.
+    static let tightField = 40
+
+    /// How close a race looks on screen, from the way `RaceTimeline` draws it: higher is closer.
+    /// What counts most is the winner's margin at the wire, then how level it was coming into
+    /// the last of the stretch, then how many others are right there at the finish.
+    static func closeness(of result: RaceResult) -> Double {
+        let timeline = RaceTimeline(result: result, courseLength: 240)
+        let winner = result.winnerIndex
+        func lead(at share: Double) -> (margin: Double, near: Int) {
+            let places = timeline.distances(at: timeline.duration * share)
+            let others = places.enumerated().filter { $0.offset != winner }.map(\.element)
+            let front = max(places[winner], others.max() ?? 0)
+            // Within a furlong of the front, as drawn.
+            return (places[winner] - (others.max() ?? 0), others.filter { front - $0 < 3 }.count)
+        }
+        let wire = lead(at: 1), late = lead(at: 0.93), turn = lead(at: 0.84)
+        return -3 * wire.margin - abs(late.margin) - 0.5 * abs(turn.margin) + 0.4 * Double(min(wire.near, 3))
+            + (late.margin < 0 ? 1 : 0)   // the winner still had it to do: a finish won at the line
     }
 
     private static func roll(_ config: RaceConfig) -> RaceResult {

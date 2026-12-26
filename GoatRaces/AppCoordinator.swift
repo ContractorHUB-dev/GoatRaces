@@ -97,7 +97,7 @@ final class AppCoordinator {
         let crowd = fixed == nil ? Rigging.winner(by: current.byPicks, picks: Array(room.picks.values), using: &rng) : nil
         guard Rigging.isActive(current) || fixed != nil else {
             if let crowd, let goat = lineup.firstIndex(where: { $0.number == crowd }) {
-                phase = .racing(Rigging.race(config: config, winner: goat, note: Self.note(current.byPicks, number: crowd, in: room)))
+                phase = .racing(Rigging.race(config: config, winner: goat, tight: current.tightRace, note: Self.note(current.byPicks, number: crowd, in: room)))
                 return
             }
             var number: Int?
@@ -106,23 +106,23 @@ final class AppCoordinator {
             let asked = UserDefaults.standard.integer(forKey: "raceWinner")
             if (1...config.goatCount).contains(asked) { number = asked - 1 }
             #endif
-            phase = .racing(Rigging.race(config: config, winner: number, note: number == nil ? nil : "demo: -raceWinner"))
+            phase = .racing(Rigging.race(config: config, winner: number, tight: current.tightRace, note: number == nil ? nil : "demo: -raceWinner"))
             return
         }
         // Picks are on numbers, and numbers are dealt to the goats only now, so tilting a
         // character never tilts anybody's pick: every number still wins its fair share of races.
         lineup = Rigging.redeal(lineup, using: &rng)
         if let fixed, let goat = lineup.firstIndex(where: { $0.name == fixed }) {
-            phase = .racing(Rigging.race(config: config, winner: goat, note: "fixed from the staff page: \(fixed)"))
+            phase = .racing(Rigging.race(config: config, winner: goat, tight: current.tightRace, note: "fixed from the staff page: \(fixed)"))
             return
         }
         // The picks are on numbers, so they outrank the odds on any character.
         if let crowd, let goat = lineup.firstIndex(where: { $0.number == crowd }) {
-            phase = .racing(Rigging.race(config: config, winner: goat, note: Self.note(current.byPicks, number: crowd, in: room)))
+            phase = .racing(Rigging.race(config: config, winner: goat, tight: current.tightRace, note: Self.note(current.byPicks, number: crowd, in: room)))
             return
         }
         let winner = Rigging.chooseWinner(in: lineup, settings: current, using: &rng)
-        phase = .racing(Rigging.race(config: config, winner: winner, note: Rigging.note(for: current)))
+        phase = .racing(Rigging.race(config: config, winner: winner, tight: current.tightRace, note: Rigging.note(for: current)))
     }
 
     /// What the history says about a race the picks decided.
