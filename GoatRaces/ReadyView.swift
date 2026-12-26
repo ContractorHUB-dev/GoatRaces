@@ -25,13 +25,16 @@ struct ReadyView: View {
                 header
                 if let joinURL {
                     HStack(alignment: .center, spacing: 60) {
+                        // The prize, the button and the clock are never squeezed: they take the width
+                        // they need, and the steps beside the code fit themselves to what is left.
                         joinPanel(joinURL)
-                            .layoutPriority(1)
                         VStack(spacing: 26) {
                             prizeBanner(compact: true)
                             startButton
                             countdown
                         }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                     }
                     .padding(.top, 6)
                     Spacer(minLength: 0)
@@ -85,11 +88,17 @@ struct ReadyView: View {
                     .foregroundStyle(Theme.accent)
                     .fixedSize()
                 step(1, wifiName.isEmpty ? "Join the bar's Wi-Fi" : "Join Wi-Fi: \(wifiName)")
-                step(2, rules.signupOnPhones == .required ? "Scan the code and sign up" : "Scan the code")
-                step(3, rules.entry == .code ? "Enter the code from your server" : numbersHidden ? "Pick a number" : "Pick a goat")
-                Text(rules.prizesPerRace == 0 ? "If it wins, the coupon is on your phone."
+                step(2, rules.entry == .either ? "Scan the code" : rules.signupOnPhones == .required ? "Scan the code and sign up" : "Scan the code")
+                step(3, rules.entry == .code ? "Enter the code from your server"
+                     : rules.entry == .either ? "Sign up free, or use a code from the bar" : pickStep)
+                if kind != .win, rules.entry != .phones { step(4, pickStep) }
+                Text(kind != .win ? (rules.prizesPerRace == 0 ? "Get them right and the coupon is on your phone."
+                                     : "Get them right and you're in the draw for the prize.")
+                     : rules.prizesPerRace == 0 ? "If it wins, the coupon is on your phone."
                      : rules.prizesPerRace == 1 ? "If it wins, one phone on it is drawn for the prize."
                      : "If it wins, \(rules.prizesPerRace) phones on it are drawn for the prize.")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .font(.system(size: 27, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.accentSoft)
                     .padding(.top, 2)
@@ -101,6 +110,25 @@ struct ReadyView: View {
                 }
             }
         }
+    }
+
+    /// What phones pick in the race being called: the winner, or the first few home in order.
+    private var kind: RaceSettings.PickKind { SettingsStore.shared.settings.picking }
+
+    private var pickStep: String {
+        switch kind {
+        case .win: return numbersHidden ? "Pick a number" : "Pick a goat"
+        case .exacta: return "Exacta: pick 1st and 2nd, in order"
+        case .trifecta: return "Trifecta: pick 1st, 2nd and 3rd, in order"
+        case .superfecta: return "Superfecta: pick the first four, in order"
+        }
+    }
+
+    /// What getting only the front of an exacta, trifecta or superfecta right wins, best first.
+    /// Empty for a single pick, and when those levels win nothing.
+    private var lesserTiers: [RaceSettings.PrizeTier] {
+        let show = SettingsStore.shared.settings
+        return RaceSettings.tiers(kind, prize: show.prizeHeadline, lesser: show.lesserPrizes).filter { $0.right < kind.places }
     }
 
     private func step(_ number: Int, _ text: String) -> some View {
@@ -120,10 +148,11 @@ struct ReadyView: View {
 
     private func prizeBanner(compact: Bool) -> some View {
         VStack(spacing: 8) {
-            Text("Tonight's Prize".uppercased())
+            Text((compact && !lesserTiers.isEmpty ? "Tonight's Prizes" : "Tonight's Prize").uppercased())
                 .font(.system(size: compact ? 24 : 26, weight: .bold, design: .rounded))
                 .tracking(8)
                 .foregroundStyle(Theme.accentSoft)
+                .fixedSize()
             Text(Theme.prizeHeadline.uppercased())
                 .font(Theme.brand(compact ? 66 : 84))
                 .tracking(2)
@@ -131,6 +160,30 @@ struct ReadyView: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.7)
+            if compact, kind != .win {
+                // The headline prize is for the whole pick; under it, a row for each lesser level.
+                Text("\(kind.name): all \(kind.places) right, in order")
+                    .font(.system(size: 25, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary.opacity(0.9))
+                    .fixedSize()
+                if !lesserTiers.isEmpty {
+                    Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
+                        ForEach(lesserTiers, id: \.right) { tier in
+                            GridRow {
+                                Text(tier.name)
+                                    .foregroundStyle(Theme.textMuted)
+                                    .gridColumnAlignment(.trailing)
+                                Text(tier.prize)
+                                    .foregroundStyle(Theme.accentSoft)
+                            }
+                        }
+                    }
+                    .font(.system(size: 25, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.top, 6)
+                }
+            }
             if !compact {
                 Text(Theme.subtitle)
                     .font(.system(size: 28, weight: .medium, design: .rounded))
@@ -149,6 +202,7 @@ struct ReadyView: View {
                 Text("Race starts in \(left / 60):\(String(format: "%02d", left % 60))")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .fixedSize()
                     .foregroundStyle(Theme.accentSoft)
             }
         }
@@ -161,6 +215,7 @@ struct ReadyView: View {
                 Text("Start the Race".uppercased())
                     .font(Theme.brand(joinURL == nil ? 58 : 50))
                     .tracking(3)
+                    .fixedSize()
             }
             .font(.system(size: joinURL == nil ? 46 : 40, weight: .bold, design: .rounded))
         }

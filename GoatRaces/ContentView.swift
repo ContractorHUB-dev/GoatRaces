@@ -50,6 +50,9 @@ struct ContentView: View {
                 WinnerView(result: result, goat: coordinator.lineup[result.winnerIndex],
                            phoneWinners: joinURL == nil ? nil : coordinator.room.lastWinners,
                            phoneBackers: coordinator.room.lastBackers,
+                           kind: coordinator.room.kind,
+                           placed: coordinator.room.lastPlacings.dropFirst().compactMap { number in coordinator.lineup.first { $0.number == number } },
+                           payouts: coordinator.room.lastPayouts,
                            onDismiss: coordinator.returnToReady)
             }
         }

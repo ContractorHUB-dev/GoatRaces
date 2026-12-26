@@ -94,6 +94,11 @@ enum SettingsWebPage {
     <div class="row"><span>Jokes and roasts in the call</span><input type="checkbox" id="raceJokes"></div>
     <div class="row"><span>Show the dice rolls</span><input type="checkbox" id="raceDice"></div>
     <div class="row"><span>Tight race: down to the wire</span><input type="checkbox" id="raceTight"></div>
+    <div id="raceEntry"></div>
+    <div class="row" id="raceCodeRow" hidden><span>Tonight's code to hand out</span><span class="pair"><b class="code" id="raceCode"></b><button class="small" id="raceCodeNew">New</button></span></div>
+    <p class="note" id="raceEntryNote"></p>
+    <div id="raceKind"></div>
+    <p class="note" id="raceKindNote"></p>
     <div id="racePicks"></div>
     <p class="note" id="racePicksNote"></p>
     <p class="note" id="raceCounts"></p>
@@ -301,10 +306,29 @@ enum SettingsWebPage {
       choose('Length', view.lengths, view.raceSeconds || 0, function (value) { change({ raceSeconds: Number(value) }); }),
       choose('Time to pick', view.raceEveryMinutes > 0 ? [{ id: view.pickMinutes, name: 'Races run every ' + view.raceEveryMinutes + ' minutes' }] : view.pickTimes,
         view.pickMinutes, function (value) { change({ pickMinutes: Number(value) }); }),
-      choose('Prize', view.prizes.map(function (prize) { return { id: prize, name: prize }; }), prizeNow, function (value) { change({ prize: value }); }));
+      choose(view.places > 1 ? 'Prize: all ' + view.places + ' right, in order' : 'Prize', view.prizes.map(function (prize) { return { id: prize, name: prize }; }), prizeNow, function (value) { change({ prize: value }); }));
+    // What guests pick, and (past a single pick) what getting only the front of it right wins.
+    var lesser = (view.lesserPrizes || ['', '', '']).slice();
+    var levels = [choose('Guests pick', view.pickKinds, view.pickKind, function (value) { change({ pickKind: value }); })];
+    for (var right = view.places - 1; right >= 1; right -= 1) {
+      (function (right) {
+        var held = view.prizes.filter(function (prize) { return prize.toLowerCase() === String(lesser[right - 1] || '').toLowerCase(); })[0] || '';
+        levels.push(choose(right === 1 ? 'Only the winner right' : right === 2 ? 'Only the first two right' : 'Only the first three right',
+          [{ id: '', name: 'No prize' }].concat(view.prizes.map(function (prize) { return { id: prize, name: prize }; })), held,
+          function (value) { var next = lesser.slice(); next[right - 1] = value; change({ lesserPrizes: next }); }));
+      })(right);
+    }
+    $('raceKind').replaceChildren.apply($('raceKind'), levels);
+    $('raceKindNote').textContent = view.places > 1
+      ? 'Guests name the first ' + view.places + ' home, in order. A phone wins one prize: the best level it reached. Second place and back are whoever is closest when the winner crosses the line.' : '';
     $('raceDice').checked = view.showDice === true;
     $('raceJokes').checked = view.heckling !== false;
     $('raceTight').checked = view.tightRace === true;
+    $('raceEntry').replaceChildren(choose('Who can play', view.entries, view.entry, function (value) { change({ entry: value }); }));
+    $('raceCodeRow').hidden = !view.entryCode;
+    $('raceCode').textContent = view.entryCode || '';
+    $('raceEntryNote').textContent = view.entry === 'code' ? 'Guests type this code before they can pick. Give it out with a purchase; "New" stops the old one working.'
+      : view.entry === 'either' ? 'Guests sign up to play free, or type this code and skip the sign-up. "New" stops the old one working.' : '';
     var rule = view.byPicks || 'none';
     $('racePicks').replaceChildren(choose('Winner by the picks', view.pickFixes, rule, function (value) { change({ byPicks: value }); }));
     $('racePicksNote').textContent = rule === 'none' ? ''
@@ -346,6 +370,11 @@ enum SettingsWebPage {
   setInterval(refresh, 5000);
 
   function everyone() { return settings.cast.concat([settings.randoms]); }
+
+  // What a coupon was won with: the goat, or in an exacta and the like the call that hit.
+  function wonWith(coupon) {
+    return coupon.call ? coupon.call + ' (#' + coupon.goatNumber + ' ' + coupon.goatName + ' won)' : '#' + coupon.goatNumber + ' ' + coupon.goatName;
+  }
 
   function choose(label, choices, value, onChange) {
     var select = el('select', {}, choices.map(function (choice) { return el('option', { value: String(choice.id), textContent: choice.name }); }));
@@ -478,7 +507,10 @@ enum SettingsWebPage {
     showNight({ goats: rules.goats, raceSeconds: rules.raceSeconds, pickMinutes: rules.pickMinutes, raceEveryMinutes: rules.raceEveryMinutes,
                 prize: catalog.prize, prizes: catalog.prizes, heckling: settings.heckling, showDice: settings.showDice,
                 fields: catalog.fields, lengths: catalog.lengths, pickTimes: catalog.pickTimes,
-                byPicks: settings.byPicks, pickFixes: catalog.pickFixes, tightRace: settings.tightRace }, function (change) {
+                byPicks: settings.byPicks, pickFixes: catalog.pickFixes, tightRace: settings.tightRace,
+                pickKind: settings.pickKind, places: Math.max(1, catalog.pickKinds.map(function (kind) { return kind.id; }).indexOf(settings.pickKind) + 1),
+                lesserPrizes: settings.lesserPrizes, pickKinds: catalog.pickKinds,
+                entry: rules.entry, entryCode: rules.entry === 'code' || rules.entry === 'either' ? rules.entryCode : '', entries: catalog.nightEntries }, function (change) {
       // With the admin code these are ordinary settings, saved with the rest.
       if ('goats' in change) { rules.goats = change.goats; }
       if ('raceSeconds' in change) { rules.raceSeconds = change.raceSeconds; }
@@ -488,6 +520,10 @@ enum SettingsWebPage {
       if ('showDice' in change) { settings.showDice = change.showDice; }
       if ('byPicks' in change) { settings.byPicks = change.byPicks; }
       if ('tightRace' in change) { settings.tightRace = change.tightRace; }
+      if ('entry' in change) { rules.entry = change.entry; }
+      if ('pickKind' in change) { settings.pickKind = change.pickKind; }
+      if ('lesserPrizes' in change) { settings.lesserPrizes = change.lesserPrizes; }
+      if (change.newEntryCode) { rules.entryCode = ''; }   // blank: the TV makes a new one
       save();
     });
     $('title').textContent = venue.event;
@@ -524,7 +560,7 @@ enum SettingsWebPage {
     if (!(rules.raceEveryMinutes > 0)) {
       box.append(choose('Once called, guests pick for', catalog.pickTimes, rules.pickMinutes, function (value) { rules.pickMinutes = Number(value); save(); }));
     }
-    $('entryCodeBox').hidden = rules.entry !== 'code';
+    $('entryCodeBox').hidden = rules.entry !== 'code' && rules.entry !== 'either';
     if (document.activeElement !== $('entryCode')) { $('entryCode').value = rules.entryCode || ''; }
 
     $('onePick').checked = settings.onePickPerAddress !== false;
@@ -731,6 +767,7 @@ enum SettingsWebPage {
   $('raceDice').onchange = function () { changeNight({ showDice: $('raceDice').checked }); };
   $('raceJokes').onchange = function () { changeNight({ heckling: $('raceJokes').checked }); };
   $('raceTight').onchange = function () { changeNight({ tightRace: $('raceTight').checked }); };
+  $('raceCodeNew').onclick = function () { changeNight({ newEntryCode: true }); };
 
   // The bartender's two tabs: the winners to pay out, and the next race.
   var tabKept = true;
@@ -757,7 +794,7 @@ enum SettingsWebPage {
     return staff('POST', '/api/coupons/redeem', { code: coupon }).then(function (result) {
       if (result.ok) {
         var done = result.data.redeemed;
-        say('good', 'Redeemed ✓ ' + done.prize, done.code + ' · #' + done.goatNumber + ' ' + done.goatName);
+        say('good', 'Redeemed ✓ ' + done.prize, done.code + ' · ' + wonWith(done));
       } else { say('bad', result.data.error || 'The TV said no.', 'Coupon ' + coupon); }
       couponsShown = ''; loadCoupons();
     }).catch(function () { say('bad', "Can't reach the TV", 'Check the Wi-Fi and try again.'); });
@@ -826,7 +863,7 @@ enum SettingsWebPage {
       yes.onclick = function () { redeemCoupon(wanted); };
       no.onclick = function () { $('scanSaid').hidden = true; };
       no.style.marginTop = '0';
-      say('', match.prize, 'Coupon ' + match.code + ' · #' + match.goatNumber + ' ' + match.goatName, [yes, no]);
+      say('', match.prize, 'Coupon ' + match.code + ' · ' + wonWith(match), [yes, no]);
     }
     $('winners').scrollIntoView();
   }
@@ -855,7 +892,7 @@ enum SettingsWebPage {
         };
         box.append(el('div', { className: 'row' }, [
           el('div', {}, [el('b', { className: 'code', textContent: coupon.code }),
-                         el('div', { className: 'label', textContent: coupon.prize + ' · #' + coupon.goatNumber + ' ' + coupon.goatName + ' · ' + when })]),
+                         el('div', { className: 'label', textContent: coupon.prize + ' · ' + wonWith(coupon) + ' · ' + when })]),
           button
         ]));
       });

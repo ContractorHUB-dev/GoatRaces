@@ -13,6 +13,9 @@ struct Coupon: Codable, Equatable, Identifiable {
     var redeemedAt: Date?
     /// After this it can no longer be redeemed. Nil (coupons from an older build): never expires.
     var expiresAt: Date?
+    /// What won it, in a race with more than one goat to pick: "Trifecta 3-5-1", "First two 3-5".
+    /// Nil for a single pick, where the goat says it all.
+    var call: String?
 
     var id: String { code }
 
@@ -37,7 +40,16 @@ final class PickRoom {
     }
 
     enum Refusal: Equatable {
-        case closed, staleRound, noSuchGoat, anotherPhoneHere, full, badPlayer
+        case closed, staleRound, noSuchGoat, anotherPhoneHere, full, badPlayer, badOrder
+    }
+
+    /// One level of prize in the last finished race: how many phones had it, and how many got a coupon.
+    struct Payout: Equatable {
+        let right: Int
+        let name: String
+        let prize: String
+        let phones: Int
+        let coupons: Int
     }
 
     enum Redemption: Equatable {
@@ -54,6 +66,18 @@ final class PickRoom {
     private(set) var goats: [Goat] = []
     /// Phone id → goat number, for this round only.
     private(set) var picks: [String: Int] = [:]
+    /// Phone id → the goats it picked to finish first, second and so on. One number in a
+    /// single-pick race; `picks` is always the first of them.
+    private(set) var orders: [String: [Int]] = [:]
+    /// What phones were picking in the race now running or just finished, and what the lesser
+    /// levels win (`RaceSettings.lesserPrizes`). Fixed at the off, like the prize.
+    private(set) var kind: RaceSettings.PickKind = .win
+    private(set) var lesser: [String] = []
+    /// The last finished race: the numbers that filled the places that were picked, what each
+    /// level paid, and how many each phone had right from the front.
+    private(set) var lastPlacings: [Int] = []
+    private(set) var lastPayouts: [Payout] = []
+    private(set) var lastRight: [String: Int] = [:]
     private(set) var coupons: [Coupon] = []
     /// How many coupons the last finished race handed out.
     private(set) var lastWinners = 0
@@ -114,6 +138,7 @@ final class PickRoom {
         asked = nil
         prize = nil
         picks = [:]
+        orders = [:]
         addresses = [:]
         self.goats = goats
     }
@@ -124,7 +149,10 @@ final class PickRoom {
         // A fix is on a goat by name: if that goat is no longer in the field, there is no fix.
         if let fixedWinner, phase == .open || phase == .idle, !goats.contains(where: { $0.name == fixedWinner }) { self.fixedWinner = nil }
         // A smaller field than the one somebody picked from: a pick on a number that is gone is no pick.
-        if picks.values.contains(where: { $0 > goats.count }) { picks = picks.filter { $0.value <= goats.count } }
+        if orders.values.contains(where: { $0.contains { $0 > goats.count } }) {
+            orders = orders.filter { !$0.value.contains { $0 > goats.count } }
+            picks = picks.filter { orders[$0.key] != nil }
+        }
     }
 
     /// Staff fix the next race for a goat in the lineup, or (nil) leave it to the dice again.
@@ -163,33 +191,64 @@ final class PickRoom {
     }
 
     /// The race has started: no more picks, and what it is for no longer changes.
-    func close(prize: String? = nil) {
+    func close(prize: String? = nil, kind: RaceSettings.PickKind = .win, lesser: [String] = []) {
         startsAt = nil
         fixedWinner = nil
         guard phase == .open else { return }
         phase = .racing
         self.prize = prize
+        self.kind = kind
+        self.lesser = lesser
     }
 
     /// The Winner screen is up: the phones on the winning number get a coupon for `prize`. With
     /// `limit` above zero only that many of them do, drawn at random. Coupons last `hours`.
-    func settle(winner number: Int, prize: String, limit: Int = 0, hours: Int = 720, now: Date = Date()) {
+    ///
+    /// `placings` are the numbers in finishing order, winner first. In an exacta, trifecta or
+    /// superfecta a phone is paid for as many of its picks as are right counting from the winner:
+    /// all of them wins `prize`, fewer wins what that level is set to (often nothing). One coupon
+    /// a phone, for the best it did; `limit` is per level.
+    func settle(winner number: Int, prize: String, limit: Int = 0, hours: Int = 720, now: Date = Date(), placings: [Int] = []) {
         var rng = SystemRandomNumberGenerator()
-        settle(winner: number, prize: prize, limit: limit, hours: hours, now: now, using: &rng)
+        settle(winner: number, prize: prize, limit: limit, hours: hours, now: now, placings: placings, using: &rng)
     }
 
-    func settle<R: RandomNumberGenerator>(winner number: Int, prize: String, limit: Int, hours: Int, now: Date, using rng: inout R) {
+    func settle<R: RandomNumberGenerator>(winner number: Int, prize: String, limit: Int, hours: Int, now: Date, placings: [Int] = [],
+                                          using rng: inout R) {
         if case .finished = phase { return }
         let name = goats.first { $0.number == number }?.name ?? "Goat #\(number)"
-        let backers = picks.filter { $0.value == number }.keys.sorted()
-        let winners = limit > 0 ? Array(backers.shuffled(using: &rng).prefix(limit)).sorted() : backers
-        for player in winners {
-            coupons.append(Coupon(code: newCode(), player: player, prize: prize, goatNumber: number, goatName: name,
-                                  issuedAt: now, expiresAt: now.addingTimeInterval(Double(hours) * 3600)))
+        let order = placings.first == number ? placings : [number]
+        // A race of four goats has four places; a result that names fewer pays on what it names.
+        let places = min(kind.places, order.count)
+        var right: [String: Int] = [:]
+        for (player, first) in picks {
+            let chosen = orders[player] ?? [first]
+            var count = 0
+            while count < min(chosen.count, places), chosen[count] == order[count] { count += 1 }
+            if count > 0 { right[player] = count }
         }
-        lastBackers = backers.count
-        lastWinners = winners.count
-        lastDrawn = Set(winners)
+        var drawn: Set<String> = []
+        var payouts: [Payout] = []
+        for level in stride(from: places, through: 1, by: -1) {
+            let wins = level == places ? prize : level <= lesser.count ? lesser[level - 1] : ""
+            guard !wins.isEmpty else { continue }
+            let phones = right.filter { $0.value == level }.keys.sorted()
+            let winners = limit > 0 ? Array(phones.shuffled(using: &rng).prefix(limit)).sorted() : phones
+            let levelName = places == kind.places ? kind.tierName(level) : RaceSettings.PickKind.win.name
+            let call = kind == .win ? nil : levelName + " " + order.prefix(level).map(String.init).joined(separator: "-")
+            for player in winners {
+                coupons.append(Coupon(code: newCode(), player: player, prize: wins, goatNumber: number, goatName: name,
+                                      issuedAt: now, expiresAt: now.addingTimeInterval(Double(hours) * 3600), call: call))
+            }
+            drawn.formUnion(winners)
+            payouts.append(Payout(right: level, name: levelName, prize: wins, phones: phones.count, coupons: winners.count))
+        }
+        lastBackers = picks.values.filter { $0 == number }.count
+        lastWinners = drawn.count
+        lastDrawn = drawn
+        lastPlacings = Array(order.prefix(places))
+        lastPayouts = payouts
+        lastRight = right
         phase = .finished(winner: number)
         // Tidy up: nothing older than `keepDays`, nothing that ran out more than a day ago.
         coupons.removeAll { coupon in
@@ -209,16 +268,24 @@ final class PickRoom {
     /// Records (or changes) a phone's pick. `address` is the phone's network address when picks are
     /// limited to one per address, nil when they are not. Returns why not, or nil if it was taken.
     func pick(player: String, address: String?, number: Int, round: Int) -> Refusal? {
+        pick(player: player, address: address, numbers: [number], round: round)
+    }
+
+    /// The same for a pick of several goats in finishing order: first, second and so on, no goat twice.
+    func pick(player: String, address: String?, numbers: [Int], round: Int) -> Refusal? {
         guard Self.isValid(player: player) else { return .badPlayer }
         guard round == self.round else { return .staleRound }
         guard phase == .open else { return .closed }
-        guard goats.contains(where: { $0.number == number }) else { return .noSuchGoat }
+        guard let first = numbers.first, numbers.count <= RaceSettings.PickKind.superfecta.places,
+              Set(numbers).count == numbers.count else { return .badOrder }
+        guard numbers.allSatisfy({ number in goats.contains { $0.number == number } }) else { return .noSuchGoat }
         if picks[player] == nil {
             guard picks.count < Self.maxPlayers else { return .full }
             if let address, let other = addresses[address], other != player { return .anotherPhoneHere }
         }
         if let address { addresses[address] = player }
-        picks[player] = number
+        picks[player] = first
+        orders[player] = numbers
         return nil
     }
 

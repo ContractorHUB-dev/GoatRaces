@@ -3,6 +3,54 @@ import Observation
 
 /// Everything staff can change from the Back Office, on the TV or from a phone. Saved on the Apple TV.
 struct RaceSettings: Codable, Equatable {
+    /// What a guest picks in a race: the winner, or the first two, three or four home in order.
+    enum PickKind: String, Codable, CaseIterable, Identifiable {
+        case win, exacta, trifecta, superfecta
+        var id: String { rawValue }
+
+        /// How many goats a guest names, in finishing order.
+        var places: Int {
+            switch self {
+            case .win: return 1
+            case .exacta: return 2
+            case .trifecta: return 3
+            case .superfecta: return 4
+            }
+        }
+
+        var name: String {
+            switch self {
+            case .win: return "Winner"
+            case .exacta: return "Exacta"
+            case .trifecta: return "Trifecta"
+            case .superfecta: return "Superfecta"
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .win: return "Single pick: the winner"
+            case .exacta: return "Exacta: first two, in order"
+            case .trifecta: return "Trifecta: first three, in order"
+            case .superfecta: return "Superfecta: first four, in order"
+            }
+        }
+
+        /// What a phone with the first `right` of its picks right is said to have.
+        func tierName(_ right: Int) -> String {
+            if right >= places { return name }
+            return right == 1 ? "Winner only" : right == 2 ? "First two" : "First three"
+        }
+    }
+
+    /// One level of prize in a race: what it takes, and what it wins.
+    struct PrizeTier: Equatable {
+        /// How many picks right, counting from the winner.
+        let right: Int
+        let name: String
+        let prize: String
+    }
+
     /// Deciding the winner by how many phones picked each goat. Unlike the odds on a character,
     /// this follows the number: it is the picks themselves that decide it.
     enum PickFix: String, Codable, CaseIterable, Identifiable {
@@ -75,6 +123,11 @@ struct RaceSettings: Codable, Equatable {
     var byPicks: PickFix = .none
     /// Whether races are picked to come down to the wire (`Rigging.race(tight:)`).
     var tightRace = false
+    /// What guests pick on their phones: the winner, or an exacta, trifecta or superfecta.
+    var pickKind: PickKind = .win
+    /// What getting only the front of an exacta, trifecta or superfecta right wins: the winner
+    /// only, the first two, the first three. Blank: nothing. The whole pick right wins `prize`.
+    var lesserPrizes = ["", "", ""]
     /// What the next race is for. Blank means `fallbackPrize`.
     var prize = ""
     /// Prizes staff keep on hand, to switch between without typing.
@@ -127,6 +180,8 @@ struct RaceSettings: Codable, Equatable {
         showDice = try c.decodeIfPresent(Bool.self, forKey: .showDice) ?? false
         byPicks = (try? c.decodeIfPresent(PickFix.self, forKey: .byPicks)) ?? .none
         tightRace = try c.decodeIfPresent(Bool.self, forKey: .tightRace) ?? false
+        pickKind = (try? c.decodeIfPresent(PickKind.self, forKey: .pickKind)) ?? .win
+        lesserPrizes = (try? c.decodeIfPresent([String].self, forKey: .lesserPrizes)) ?? ["", "", ""]
         prize = try c.decodeIfPresent(String.self, forKey: .prize) ?? ""
         prizes = try c.decodeIfPresent([String].self, forKey: .prizes) ?? Self.starterPrizes
         wifiName = try c.decodeIfPresent(String.self, forKey: .wifiName) ?? ""
@@ -168,6 +223,17 @@ struct RaceSettings: Codable, Equatable {
     var prizeHeadline: String {
         let custom = prize.trimmingCharacters(in: .whitespacesAndNewlines)
         return custom.isEmpty ? fallbackPrize : custom
+    }
+
+    /// What phones pick in the next race. A paper ticket carries one number, so there it is the winner.
+    var picking: PickKind { rules.entry == .tickets ? .win : pickKind }
+
+    /// The prizes in a race of this kind, best first. A level that wins nothing is left out.
+    static func tiers(_ kind: PickKind, prize: String, lesser: [String]) -> [PrizeTier] {
+        stride(from: kind.places, through: 1, by: -1).compactMap { right in
+            let wins = right == kind.places ? prize : right <= lesser.count ? lesser[right - 1] : ""
+            return wins.isEmpty ? nil : PrizeTier(right: right, name: kind.tierName(right), prize: wins)
+        }
     }
 
     /// The prize shown when staff have not typed one.
@@ -217,6 +283,8 @@ struct RaceSettings: Codable, Equatable {
         clean.showDice = showDice
         clean.byPicks = byPicks
         clean.tightRace = tightRace
+        clean.pickKind = pickKind
+        clean.lesserPrizes = (0..<3).map { $0 < lesserPrizes.count ? Self.clip(lesserPrizes[$0], to: Self.maxPrizeLength) ?? "" : "" }
         clean.prize = Self.clip(prize, to: Self.maxPrizeLength) ?? ""
         var listed: Set<String> = []
         clean.prizes = Array(prizes.compactMap { Self.clip($0, to: Self.maxPrizeLength) }
@@ -378,19 +446,28 @@ final class SettingsStore {
         }
         // The app first shipped with the Boon Street team as its cast. A TV that still has any of
         // them gets the seed cast in their place, once; whatever staff added themselves is kept.
-        if defaults.integer(forKey: Self.seedKey) < Self.seedVersion {
+        let seeded = defaults.integer(forKey: Self.seedKey)
+        if seeded < Self.seedVersion {
             defaults.set(Self.seedVersion, forKey: Self.seedKey)
+            var changed = false
             let kept = settings.cast.filter { !GoatCharacter.firstSeedIDs.contains($0.id) }
-            if kept.count < settings.cast.count {
+            if seeded < 2, kept.count < settings.cast.count {
                 let taken = Set(kept.map(\.id))
                 settings.cast = Array((GoatCharacter.seedCast.filter { !taken.contains($0.id) } + kept).prefix(RaceSettings.maxCast))
+                changed = true
+            }
+            // The seed names were jokes; now they are racehorse names. A TV still running under
+            // the old ones gets the new, once. Names staff typed themselves are kept.
+            if GoatNames.refresh(&settings) { changed = true }
+            if changed {
+                settings = settings.sanitized()
                 save()
             }
         }
     }
 
     private static let seedKey = "settings.seedVersion"
-    private static let seedVersion = 2
+    private static let seedVersion = 3
 
     private func save() {
         guard let data = try? JSONEncoder().encode(settings) else { return }

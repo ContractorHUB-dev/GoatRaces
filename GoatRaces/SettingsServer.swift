@@ -15,7 +15,7 @@ import UIKit
 // There are two codes. The admin code opens everything below. The bartender code opens only the
 // calls marked (b): running the night, not running the place.
 //   GET   /api/night          (b) { "role": "admin" | "bartender", ...the next race's settings and their choices }
-//   PATCH /api/night          (b) any of { "goats", "raceSeconds", "pickMinutes", "prize", "heckling", "showDice", "byPicks", "tightRace" }
+//   PATCH /api/night          (b) any of { "goats", "raceSeconds", "pickMinutes", "prize", "heckling", "showDice", "byPicks", "tightRace", "entry", "pickKind", "lesserPrizes" }, or { "newEntryCode": true }
 //   GET   /office                 the Back Office form (asks for the code, then talks to the API)
 //   GET   /api/settings           { "settings": {...}, "catalog": {...} }
 //   PUT   /api/settings           replace the settings with the JSON body
@@ -318,9 +318,17 @@ final class SettingsAPI {
         let prize: String
         let heckling: Bool, showDice: Bool, tightRace: Bool
         let byPicks: String
+        /// How guests get into a race, and the code servers hand out if that is one of the ways.
+        let entry: String
+        let entryCode: String?
+        /// What guests pick ("win", "exacta", …), how many goats that is, and what getting only
+        /// the winner, the first two or the first three of them right wins ("" for nothing).
+        let pickKind: String
+        let places: Int
+        let lesserPrizes: [String]
         let prizes: [String]
         let fields: [Number], lengths: [Number], pickTimes: [Number]
-        let pickFixes: [Choice]
+        let pickFixes: [Choice], entries: [Choice], pickKinds: [Choice]
 
         init(_ settings: RaceSettings, role: Role) {
             self.role = role.rawValue
@@ -334,6 +342,13 @@ final class SettingsAPI {
             showDice = settings.showDice
             tightRace = settings.tightRace
             byPicks = settings.byPicks.rawValue
+            entry = settings.rules.entry.rawValue
+            entryCode = settings.rules.entry.takesCode ? settings.rules.entryCode : nil
+            entries = HouseRules.Entry.allCases.map { Choice(id: $0.rawValue, name: settings.rules.entryLabel($0)) }
+            pickKind = settings.pickKind.rawValue
+            places = settings.pickKind.places
+            lesserPrizes = settings.lesserPrizes
+            pickKinds = RaceSettings.PickKind.allCases.map { Choice(id: $0.rawValue, name: $0.label) }
             pickFixes = RaceSettings.PickFix.allCases.map { Choice(id: $0.rawValue, name: $0 == .none ? "Off: leave it to the dice" : $0.label) }
             prizes = settings.prizeChoices
             fields = HouseRules.goatChoices.map { Number(id: $0, name: "\($0)") }
@@ -345,7 +360,8 @@ final class SettingsAPI {
     /// Changes some of the next race's settings, each to one of the choices on offer: a
     /// bartender picks from the house's list, and cannot add to it.
     private func changeNight(_ request: HTTPRequest, role: Role) -> HTTPResponse {
-        struct Change: Decodable { let goats: Int?; let raceSeconds: Int?; let pickMinutes: Int?; let prize: String?; let heckling: Bool?; let showDice: Bool?; let byPicks: String?; let tightRace: Bool? }
+        struct Change: Decodable { let goats: Int?; let raceSeconds: Int?; let pickMinutes: Int?; let prize: String?; let heckling: Bool?; let showDice: Bool?; let byPicks: String?; let tightRace: Bool?; let entry: String?; let newEntryCode: Bool?
+                              let pickKind: String?; let lesserPrizes: [String]? }
         guard let change = try? JSONDecoder().decode(Change.self, from: request.body) else { return .error(400, "Send a JSON object.") }
         var next = store.settings
         if let goats = change.goats {
@@ -369,9 +385,32 @@ final class SettingsAPI {
         if let heckling = change.heckling { next.heckling = heckling }
         if let showDice = change.showDice { next.showDice = showDice }
         if let tight = change.tightRace { next.tightRace = tight }
+        if let wanted = change.entry {
+            guard let entry = HouseRules.Entry(rawValue: wanted) else { return .error(400, "Pick one of the ways on the list.") }
+            next.rules.entry = entry
+        }
+        // A fresh code to hand out: the old one stops working for anyone who has not picked yet.
+        if change.newEntryCode == true { next.rules.entryCode = HouseRules.newEntryCode() }
         if let wanted = change.byPicks {
             guard let rule = RaceSettings.PickFix(rawValue: wanted) else { return .error(400, "Pick one of the ways on the list.") }
             next.byPicks = rule
+        }
+        if let wanted = change.pickKind {
+            guard let kind = RaceSettings.PickKind(rawValue: wanted) else { return .error(400, "Pick one of the kinds of pick on the list.") }
+            next.pickKind = kind
+        }
+        if let lesser = change.lesserPrizes {
+            // One for each level below the whole pick: a saved prize, or blank for nothing.
+            guard lesser.count == next.lesserPrizes.count else { return .error(400, "Send a prize (or a blank) for each of the three levels.") }
+            var saved: [String] = []
+            for prize in lesser {
+                if prize.trimmingCharacters(in: .whitespaces).isEmpty { saved.append(""); continue }
+                guard let match = next.prizeChoices.first(where: { $0.caseInsensitiveCompare(prize) == .orderedSame }) else {
+                    return .error(400, "Pick one of the saved prizes.")
+                }
+                saved.append(match)
+            }
+            next.lesserPrizes = saved
         }
         next = next.sanitized()
         if next != store.settings { store.settings = next }
@@ -440,6 +479,15 @@ final class SettingsAPI {
             winner: nil,
             coupons: player.map { room.coupons(for: $0, now: now).map { PlayerCoupon($0, now: now) } } ?? [],
             signup: rules.signupOnPhones.rawValue)
+        // What is being picked: as the settings stand until the off, then as the race was run.
+        let decided = room.phase == .open || room.phase == .idle
+        let kind = decided ? settings.picking : room.kind
+        view.picking = kind.rawValue
+        view.pickName = kind.name
+        view.places = min(kind.places, max(room.goats.count, 1))
+        view.order = playing ? player.flatMap { room.orders[$0] } : nil
+        view.tiers = RaceSettings.tiers(kind, prize: view.prize, lesser: decided ? settings.lesserPrizes : room.lesser)
+            .map { GameView.Tier(right: $0.right, name: $0.name, prize: $0.prize) }
         if rules.signupOnPhones != .off {
             let mine = player.flatMap { guests.contact(for: $0) }
             view.signedUp = mine != nil
@@ -458,13 +506,16 @@ final class SettingsAPI {
             view.winner = winner
             view.backers = room.lastBackers
             view.drawn = player.map { room.lastDrawn.contains($0) }
+            view.placings = room.lastPlacings
+            view.right = player.map { room.lastRight[$0] ?? 0 }
         }
         return .json(view)
     }
 
     private func pick(_ request: HTTPRequest, from client: String, now: Date) -> HTTPResponse {
-        struct Body: Decodable { let round: Int; let number: Int; let code: String? }
-        guard let player = request.headers["x-player"], let body = try? JSONDecoder().decode(Body.self, from: request.body) else {
+        struct Body: Decodable { let round: Int; let number: Int?; let numbers: [Int]?; let code: String? }
+        guard let player = request.headers["x-player"], let body = try? JSONDecoder().decode(Body.self, from: request.body),
+              let numbers = body.numbers ?? body.number.map({ [$0] }) else {
             return .error(400, "Reload the page and try again.")
         }
         let rules = store.settings.rules
@@ -477,12 +528,29 @@ final class SettingsAPI {
                 entryLimiter.recordFailure(client, now: now)
                 return .error(403, "That's not tonight's code. Ask your server.")
             }
+        case .either:
+            // Two ways in: signing up, which is free, or the code a server hands out.
+            if !guests.isSignedUp(player) {
+                let typed = (body.code ?? "").filter { $0.isLetter || $0.isNumber }
+                guard !typed.isEmpty else { return .error(403, "Sign up to play free, or type a code from the bar, then pick.") }
+                if entryLimiter.isLocked(client, now: now) { return .error(429, "Too many wrong codes. Wait a minute, or sign up to play free.") }
+                guard rules.matches(entryCode: typed) else {
+                    entryLimiter.recordFailure(client, now: now)
+                    return .error(403, "That's not tonight's code. Ask at the bar, or sign up to play free.")
+                }
+            }
         }
-        if rules.signupOnPhones == .required, !guests.isSignedUp(player) {
+        if rules.entry != .either, rules.signupOnPhones == .required, !guests.isSignedUp(player) {
             return .error(403, "Sign up first, then pick your goat.")
         }
+        // An exacta is two goats in order, a trifecta three, a superfecta four: no more, no fewer.
+        let kind = store.settings.picking
+        let wanted = min(kind.places, max(room.goats.count, 1))
+        guard numbers.count == wanted else {
+            return .error(400, wanted == 1 ? "Pick one goat." : "This race is \(kind.name.lowercased()) picks: choose \(wanted) goats, in the order they'll finish.")
+        }
         let address = store.settings.onePickPerAddress ? client : nil
-        switch room.pick(player: player, address: address, number: body.number, round: body.round) {
+        switch room.pick(player: player, address: address, numbers: numbers, round: body.round) {
         case nil: return game(for: player, now: now)
         case .badPlayer: return .error(400, "Reload the page and try again.")
         case .closed: return .error(409, "The race has started. Picks are closed.")
@@ -490,6 +558,7 @@ final class SettingsAPI {
         case .noSuchGoat: return .error(400, "There's no goat with that number.")
         case .anotherPhoneHere: return .error(403, "One pick per phone, and this one has already picked.")
         case .full: return .error(403, "This race is full. Catch the next one.")
+        case .badOrder: return .error(400, "Pick each goat once, in the order they'll finish.")
         }
     }
 
@@ -556,6 +625,18 @@ final class SettingsAPI {
         /// After the race: how many phones had the winner, and whether this one got the prize.
         var backers: Int?
         var drawn: Bool?
+        /// What is picked in this race ("win", "exacta", "trifecta", "superfecta"), its name, how
+        /// many goats that is, this phone's picks in order, and what each level of it wins.
+        struct Tier: Encodable { let right: Int; let name: String; let prize: String }
+        var picking = "win"
+        var pickName = "Winner"
+        var places = 1
+        var order: [Int]?
+        var tiers: [Tier] = []
+        /// After the race: the numbers in the places that were picked, and how many of this
+        /// phone's picks were right, counting from the winner.
+        var placings: [Int]?
+        var right: Int?
         let coupons: [PlayerCoupon]
         /// "off", "optional" or "required": whether this phone is asked for contact details before picking.
         let signup: String
@@ -572,8 +653,11 @@ final class SettingsAPI {
     private struct PlayerCoupon: Encodable {
         let code: String, prize: String, goatNumber: Int, goatName: String, issuedAt: Double, redeemed: Bool
         let expired: Bool, expiresAt: Double?
+        /// What won it when it took more than the winner: "Trifecta 3-5-1".
+        let call: String?
 
         init(_ coupon: Coupon, now: Date) {
+            call = coupon.call
             code = coupon.code
             prize = coupon.prize
             goatNumber = coupon.goatNumber
@@ -643,8 +727,10 @@ final class SettingsAPI {
 
     private struct StaffCoupon: Encodable {
         let code: String, prize: String, goatNumber: Int, goatName: String, issuedAt: Double, expiresAt: Double?
+        let call: String?
 
         init(_ coupon: Coupon) {
+            call = coupon.call
             code = coupon.code
             prize = coupon.prize
             goatNumber = coupon.goatNumber
@@ -661,6 +747,9 @@ final class SettingsAPI {
 
         let odds: [Choice]
         let pickFixes: [Choice]
+        /// The entry rules as the Next race card words them.
+        let nightEntries: [Choice]
+        let pickKinds: [Choice]
         let costumes: [Choice]
         let gaits: [Choice]
         let moments: [Choice]
@@ -705,6 +794,8 @@ final class SettingsAPI {
             Catalog(
                 odds: RaceSettings.Odds.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 pickFixes: RaceSettings.PickFix.allCases.map { Choice(id: $0.rawValue, name: $0 == .none ? "Off: leave it to the dice" : $0.label) },
+                nightEntries: HouseRules.Entry.allCases.map { Choice(id: $0.rawValue, name: settings.rules.entryLabel($0)) },
+                pickKinds: RaceSettings.PickKind.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 costumes: GoatCharacter.Costume.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 gaits: GoatCharacter.Gait.allCases.map { Choice(id: $0.rawValue, name: $0.label) },
                 moments: RaceCommentary.Moment.allCases.map { Choice(id: $0.rawValue, name: $0.label) },

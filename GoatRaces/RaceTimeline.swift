@@ -77,6 +77,11 @@ struct RaceTimeline {
         return min(Int(time / secondsPerRoll), rollCount - 1)
     }
 
+    /// Furlongs each goat has covered, as drawn, at the moment the winner crosses the line.
+    func standings() -> [Double] {
+        curves.map { $0.value(at: duration) }
+    }
+
     /// How far each goat's nose is from the start line, `time` seconds into the race.
     func distances(at time: Double) -> [Double] {
         (0..<goatCount).map { distance(of: $0, at: time) }
@@ -163,5 +168,20 @@ struct MonotoneCurve {
         let s3 = s2 * s
         return (2 * s3 - 3 * s2 + 1) * values[low] + (s3 - 2 * s2 + s) * h * slopes[low]
             + (-2 * s3 + 3 * s2) * values[high] + (s3 - s2) * h * slopes[high]
+    }
+}
+
+extension RaceResult {
+    /// The order of finish as the race is shown, and as exactas, trifectas and superfectas are
+    /// paid: the winner, then the rest by how far they had got when the winner crossed the line.
+    /// (The race ends there on screen, so who the dice would have brought home next is not it.)
+    /// Goat indices, 0-based.
+    func placings() -> [Int] {
+        let covered = RaceTimeline(result: self, courseLength: 240).standings()
+        let home = Dictionary(uniqueKeysWithValues: finishOrder.enumerated().map { ($0.element, $0.offset) })
+        let rest = covered.indices.filter { $0 != winnerIndex }.sorted {
+            covered[$0] != covered[$1] ? covered[$0] > covered[$1] : (home[$0] ?? 0) < (home[$1] ?? 0)
+        }
+        return [winnerIndex] + rest
     }
 }

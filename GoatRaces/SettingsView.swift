@@ -49,7 +49,7 @@ struct SettingsView: View {
                         ForEach(HouseRules.Entry.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.navigationLink)
-                    if store.settings.rules.entry == .code {
+                    if store.settings.rules.entry.takesCode {
                         LabeledContent("The code servers hand out", value: store.settings.rules.entryCode)
                         Button("Make a new code") {
                             store.settings.rules.entryCode = HouseRules.newEntryCode()
@@ -175,7 +175,21 @@ struct SettingsView: View {
                     NavigationLink {
                         PrizeView(store: store)
                     } label: {
-                        LabeledContent("Prize", value: store.settings.prizeHeadline)
+                        LabeledContent(store.settings.pickKind == .win ? "Prize" : "Prize: all \(store.settings.pickKind.places) right, in order",
+                                       value: store.settings.prizeHeadline)
+                    }
+                    Picker("Guests pick", selection: $store.settings.pickKind) {
+                        ForEach(RaceSettings.PickKind.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.navigationLink)
+                    // Past a single pick: what getting only the front of it right wins.
+                    ForEach(Array(stride(from: store.settings.pickKind.places - 1, through: 1, by: -1)), id: \.self) { right in
+                        Picker(right == 1 ? "Only the winner right" : right == 2 ? "Only the first two right" : "Only the first three right",
+                               selection: lesserPrize(right)) {
+                            Text("No prize").tag("")
+                            ForEach(store.settings.prizeChoices, id: \.self) { Text($0).tag($0) }
+                        }
+                        .pickerStyle(.navigationLink)
                     }
                 }
 
@@ -215,6 +229,19 @@ struct SettingsView: View {
             store.settings.odds(for: id)
         } set: { value in
             store.change(id) { $0.odds = value }
+        }
+    }
+
+    /// What getting only the first `right` of an exacta, trifecta or superfecta wins: a saved prize, or "" for nothing.
+    private func lesserPrize(_ right: Int) -> Binding<String> {
+        Binding {
+            let held = right <= store.settings.lesserPrizes.count ? store.settings.lesserPrizes[right - 1] : ""
+            return store.settings.prizeChoices.first { $0.caseInsensitiveCompare(held) == .orderedSame } ?? ""
+        } set: { value in
+            var next = store.settings
+            while next.lesserPrizes.count < 3 { next.lesserPrizes.append("") }
+            next.lesserPrizes[right - 1] = value
+            store.settings = next.sanitized()
         }
     }
 

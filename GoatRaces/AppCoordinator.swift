@@ -91,7 +91,7 @@ final class AppCoordinator {
         let current = settings.settings
         config.goatCount = lineup.count   // the field on the Ready screen is the field that runs
         let fixed = room.fixedWinner      // staff fixed this one race from the staff page
-        room.close(prize: current.prizeHeadline)   // picks are in, and the prize is fixed, before anything about this race is decided
+        room.close(prize: current.prizeHeadline, kind: current.picking, lesser: current.lesserPrizes)   // picks are in, and the prize is fixed, before anything about this race is decided
         var rng = SystemRandomNumberGenerator()
         // The picks decide it, if the house says so and somebody picked. A goat fixed for this one race comes first.
         let crowd = fixed == nil ? Rigging.winner(by: current.byPicks, picks: Array(room.picks.values), using: &rng) : nil
@@ -145,7 +145,8 @@ final class AppCoordinator {
         history.record(result)
         let current = settings.settings
         room.settle(winner: result.winnerNumber, prize: room.prize ?? current.prizeHeadline,
-                    limit: current.rules.prizesPerRace, hours: current.rules.couponHours)
+                    limit: current.rules.prizesPerRace, hours: current.rules.couponHours,
+                    placings: result.placings().map { $0 + 1 })
         phase = .winner(result)
     }
 

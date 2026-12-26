@@ -48,7 +48,18 @@ enum RaceCommentary {
 
     static func fill(_ line: String, _ goat: Goat) -> String {
         line.replacingOccurrences(of: "{name}", with: goat.name)
-            .replacingOccurrences(of: "{who}", with: goat.character.isRandoms ? goat.name : goat.character.name)
+            .replacingOccurrences(of: "{who}", with: who(goat))
+    }
+
+    /// Who a line is about. A venue's own character is called by name ("Mike"), whatever their
+    /// goat is running as. The seed cast's names ("Rookie", "Big Boss") are not on any screen now
+    /// that their goats run under racehorse names, so those goats are called what they run as.
+    static func who(_ goat: Goat) -> String {
+        let character = goat.character
+        if character.isRandoms { return goat.name }
+        let seedName = GoatCharacter.seedCast.first { $0.id == character.id }?.name
+        if seedName == character.name, !goat.name.localizedCaseInsensitiveContains(character.name) { return goat.name }
+        return character.name
     }
 
     private static let script: [String: [Moment: [String]]] = [

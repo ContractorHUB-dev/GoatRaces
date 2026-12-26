@@ -192,6 +192,7 @@ struct HouseRules: Codable, Equatable {
     enum Entry: String, Codable, CaseIterable, Identifiable {
         case phones    // anyone who scans the code picks a goat
         case code      // scan, then type the code a server hands out
+        case either    // sign up, which is free, or type the code a server hands out
         case tickets   // paper tickets only: no picking on phones
         var id: String { rawValue }
 
@@ -199,9 +200,13 @@ struct HouseRules: Codable, Equatable {
             switch self {
             case .phones: return "Anyone who scans the code"
             case .code: return "Scan, then a code from their server"
+            case .either: return "Sign up free, or a code from their server"
             case .tickets: return "Paper tickets only"
             }
         }
+
+        /// Whether guests can get in with the code servers hand out.
+        var takesCode: Bool { self == .code || self == .either }
     }
 
     static let prizeChoices = [0, 1, 2, 3, 5, 10]
@@ -267,12 +272,22 @@ struct HouseRules: Codable, Equatable {
 
     /// What a guest's phone should do about signing up. Paper-ticket venues have nothing to pick
     /// on a phone, so nothing to sign up for there.
-    var signupOnPhones: Signup { entry == .tickets ? .off : signup }
+    var signupOnPhones: Signup { entry == .tickets ? .off : entry == .either ? .required : signup }
+
+    /// The entry rule as the Next race card puts it, where "free" says what the sign-up rule makes of it.
+    func entryLabel(_ entry: Entry) -> String {
+        switch entry {
+        case .phones: return signup == .required ? "Free with sign-up" : signup == .optional ? "Free (sign-up optional)" : "Free: anyone who scans"
+        case .code: return "Code from the bar (with a purchase)"
+        case .either: return "Free with sign-up, or a code from the bar"
+        case .tickets: return "Paper tickets only"
+        }
+    }
 
     func sanitized() -> HouseRules {
         var clean = self
         clean.entryCode = String(entryCode.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))
-        if clean.entry == .code, clean.entryCode.isEmpty { clean.entryCode = Self.newEntryCode() }
+        if clean.entry.takesCode, clean.entryCode.isEmpty { clean.entryCode = Self.newEntryCode() }
         clean.prizesPerRace = min(max(prizesPerRace, 0), 50)
         clean.couponHours = min(max(couponHours, 1), 24 * 90)
         clean.raceEveryMinutes = min(max(raceEveryMinutes, 0), 120)

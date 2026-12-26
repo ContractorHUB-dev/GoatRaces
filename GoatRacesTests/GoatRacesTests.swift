@@ -1722,7 +1722,8 @@ struct HouseRulesTests {
         #expect(try json(ask("GET", "/api/night", code: admin))["role"] as? String == "admin")
         // It is told the choices and nothing more: no cast, no odds, no codes, no key.
         #expect(Set(night.keys) == ["role", "event", "goats", "raceSeconds", "pickMinutes", "raceEveryMinutes", "prize", "heckling", "showDice",
-                                    "byPicks", "tightRace", "prizes", "fields", "lengths", "pickTimes", "pickFixes"])
+                                    "byPicks", "tightRace", "entry", "entries", "pickKind", "places", "lesserPrizes", "pickKinds",
+                                              "prizes", "fields", "lengths", "pickTimes", "pickFixes"])
         let text = String(decoding: ask("GET", "/api/night", code: bartender).body, as: UTF8.self)
         #expect(!text.contains(admin) && !text.contains(bartender))
 
@@ -2278,6 +2279,247 @@ struct GuestSignupTests {
             let gone = try json(api.respond(to: request("POST", "/api/signup/forget", player: phone), from: "10.0.0.1"))
             #expect(gone["signedUp"] as? Bool == false)
             #expect(guests.contacts.isEmpty)
+        }
+    }
+
+    @Test func aGuestGetsInBySigningUpOrWithACodeFromTheBar() throws {
+        try make { store, room, guests, api in
+            func pick(_ player: String, _ number: Int, code: String? = nil, from address: String) -> HTTPResponse {
+                let body = code.map { #"{"round":\#(room.round),"number":\#(number),"code":"\#($0)"}"# } ?? #"{"round":\#(room.round),"number":\#(number)}"#
+                return api.respond(to: request("POST", "/api/pick", player: player, body: body), from: address)
+            }
+            func said(_ response: HTTPResponse) -> String { String(decoding: response.body, as: UTF8.self) }
+
+            // A bartender switches the night to "sign up free, or a code from the bar".
+            let bartender = store.staffCode
+            var night = try json(api.respond(to: request("PATCH", "/api/night", code: bartender, body: #"{"entry":"either"}"#), from: "s"))
+            #expect(night["entry"] as? String == "either" && store.settings.rules.entry == .either)
+            let code = try #require(night["entryCode"] as? String)
+            #expect(code.count == 4 && code == store.settings.rules.entryCode)
+            let names = try #require(night["entries"] as? [[String: Any]]).compactMap { $0["name"] as? String }
+            #expect(names == ["Free with sign-up", "Code from the bar (with a purchase)", "Free with sign-up, or a code from the bar", "Paper tickets only"])
+
+            // The guest's phone is told both ways are open, and the sign-up form's wording.
+            let view = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(view["entry"] as? String == "either" && view["signup"] as? String == "required" && view["signedUp"] as? Bool == false)
+            #expect(view["emailConsent"] is String)
+
+            // Neither signed up nor holding a code: no pick, and it says what to do. A wrong code is no better.
+            let neither = pick(phone, 3, from: "10.0.0.1")
+            #expect(neither.status == 403 && said(neither).contains("Sign up to play free, or type a code from the bar"))
+            #expect(pick(phone, 3, code: " ", from: "10.0.0.1").status == 403)
+            let wrong = pick(phone, 3, code: code == "0000" ? "1111" : "0000", from: "10.0.0.1")
+            #expect(wrong.status == 403 && said(wrong).contains("not tonight's code"))
+            #expect(room.picks.isEmpty)
+
+            // The code from the bar gets a phone in without signing up, and nobody is added to the list.
+            #expect(pick(phone, 3, code: code, from: "10.0.0.1").status == 200)
+            #expect(room.picks[phone] == 3 && guests.contacts.isEmpty)
+
+            // Signing up gets another phone in without a code.
+            #expect(api.respond(to: request("POST", "/api/signup", player: other, body: #"{"name":"Pat","email":"pat@example.com","emailOK":true}"#), from: "10.0.0.2").status == 200)
+            #expect(pick(other, 5, from: "10.0.0.2").status == 200)
+            #expect(room.picks[other] == 5 && guests.contacts.count == 1)
+
+            // A new code stops the old one, for a phone that has not signed up.
+            night = try json(api.respond(to: request("PATCH", "/api/night", code: bartender, body: #"{"newEntryCode":true}"#), from: "s"))
+            let fresh = try #require(night["entryCode"] as? String)
+            if fresh != code {
+                #expect(pick(phone, 4, code: code, from: "10.0.0.1").status == 403)
+                #expect(pick(phone, 4, code: fresh, from: "10.0.0.1").status == 200)
+            }
+            // Too many wrong codes from one phone and it is told to wait; signing up still works from there.
+            let third = String(repeating: "c", count: 32)
+            var refusals: [Int] = []
+            for _ in 0..<12 { refusals.append(pick(third, 2, code: fresh == "9999" ? "8888" : "9999", from: "10.0.0.3").status) }
+            #expect(refusals.first == 403 && refusals.last == 429)
+
+            // Code only: the same code, and now everybody needs it (with whatever the sign-up rule says as well).
+            night = try json(api.respond(to: request("PATCH", "/api/night", code: bartender, body: #"{"entry":"code"}"#), from: "s"))
+            #expect(night["entry"] as? String == "code" && night["entryCode"] as? String == fresh)
+            // Free: no code is shown, and none is needed; the house's sign-up rule is back in charge.
+            night = try json(api.respond(to: request("PATCH", "/api/night", code: bartender, body: #"{"entry":"phones"}"#), from: "s"))
+            #expect(night["entry"] as? String == "phones" && night["entryCode"] == nil)
+            #expect(pick(other, 6, from: "10.0.0.2").status == 200)
+            #expect(pick(String(repeating: "d", count: 32), 6, from: "10.0.0.4").status == 403)   // not signed up, and sign-up is required
+            #expect(api.respond(to: request("PATCH", "/api/night", code: bartender, body: #"{"entry":"vip"}"#), from: "s").status == 400)
+
+            #expect(HouseRules().entryLabel(.phones) == "Free with sign-up")
+            var relaxed = HouseRules()
+            relaxed.signup = .off
+            #expect(relaxed.entryLabel(.phones) == "Free: anyone who scans")
+            relaxed.entry = .either
+            #expect(relaxed.signupOnPhones == .required && relaxed.sanitized().entryCode.count == 4)
+            #expect(PlayerWebPage.html.contains("state.entry === 'either'") && SettingsWebPage.html.contains("id=\"raceCodeNew\""))
+        }
+    }
+
+    @Test func theOrderOfFinishIsTheOneOnScreenWhenTheWinnerCrosses() {
+        var rng = SeededRNG(seed: 20261226)
+        var differsFromTheDice = 0
+        for goats in [4, 6, 8, 12] {
+            for _ in 0..<60 {
+                let result = RaceEngine(config: RaceConfig(goatCount: goats, furlongs: RaceConfig.standard.furlongs)).simulate(rng: &rng)
+                let placings = result.placings()
+                #expect(placings.first == result.winnerIndex && placings.sorted() == Array(0..<goats))
+                // Whoever is ahead on screen at the line is ahead in the result, whatever the race length is set to.
+                for seconds in [0, 30, 180] {
+                    let timeline = RaceTimeline(result: result, courseLength: 800, seconds: seconds)
+                    let shown = timeline.distances(at: timeline.duration)
+                    for (ahead, behind) in zip(placings, placings.dropFirst()) { #expect(shown[ahead] >= shown[behind] - 1e-6) }
+                }
+                #expect(result.placings() == placings)
+                if placings != result.finishOrder { differsFromTheDice += 1 }
+            }
+        }
+        // The dice go on rolling after the winner is home; the screen stops, and so does the result.
+        #expect(differsFromTheDice > 0)
+    }
+
+    @Test func anExactaTrifectaOrSuperfectaPaysForAsManyAsAreRightFromTheFront() throws {
+        func phone(_ letter: Character) -> String { String(repeating: letter, count: 32) }
+        func room(_ kind: RaceSettings.PickKind, lesser: [String], picks: [(Character, [Int])]) -> PickRoom {
+            let room = PickRoom()
+            var rng = SystemRandomNumberGenerator()
+            room.open(with: Goat.lineup(settings: RaceSettings(), using: &rng))
+            for (letter, numbers) in picks { #expect(room.pick(player: phone(letter), address: nil, numbers: numbers, round: room.round) == nil) }
+            room.close(prize: "Top", kind: kind, lesser: lesser)
+            return room
+        }
+        let picks: [(Character, [Int])] = [("a", [3, 5, 1]), ("b", [3, 5, 2]), ("c", [3, 4, 1]), ("d", [5, 3, 1]), ("e", [3, 5, 1])]
+
+        // Trifecta 3-5-1, with a prize at every level: two hit it, one has the first two, one the winner, one nothing.
+        var trifecta = room(.trifecta, lesser: ["Small", "Middle", "Unused"], picks: picks)
+        trifecta.settle(winner: 3, prize: "Top", placings: [3, 5, 1, 2, 4, 6])
+        func won(_ room: PickRoom, _ letter: Character) -> [String] { room.coupons(for: phone(letter)).map { $0.prize + " / " + ($0.call ?? "-") } }
+        #expect(won(trifecta, "a") == ["Top / Trifecta 3-5-1"] && won(trifecta, "e") == ["Top / Trifecta 3-5-1"])
+        #expect(won(trifecta, "b") == ["Middle / First two 3-5"])
+        #expect(won(trifecta, "c") == ["Small / Winner only 3"])
+        #expect(won(trifecta, "d").isEmpty)
+        #expect(trifecta.lastPlacings == [3, 5, 1] && trifecta.lastWinners == 4 && trifecta.lastBackers == 4)
+        #expect(trifecta.lastPayouts == [PickRoom.Payout(right: 3, name: "Trifecta", prize: "Top", phones: 2, coupons: 2),
+                                         PickRoom.Payout(right: 2, name: "First two", prize: "Middle", phones: 1, coupons: 1),
+                                         PickRoom.Payout(right: 1, name: "Winner only", prize: "Small", phones: 1, coupons: 1)])
+        #expect(trifecta.lastRight == [phone("a"): 3, phone("e"): 3, phone("b"): 2, phone("c"): 1])
+        #expect(trifecta.coupons.allSatisfy { $0.goatNumber == 3 })
+
+        // No prize set below the top: only the whole pick wins, and one is drawn when the house says one a level.
+        trifecta = room(.trifecta, lesser: ["", "", ""], picks: picks)
+        trifecta.settle(winner: 3, prize: "Top", limit: 1, placings: [3, 5, 1, 2, 4, 6])
+        #expect(trifecta.coupons.count == 1 && trifecta.coupons[0].prize == "Top" && [phone("a"), phone("e")].contains(trifecta.coupons[0].player))
+        #expect(trifecta.lastPayouts == [PickRoom.Payout(right: 3, name: "Trifecta", prize: "Top", phones: 2, coupons: 1)])
+
+        // The same picks in an exacta race: only the first two count, so three phones hit it.
+        let exacta = room(.exacta, lesser: ["Small", "Middle", "Unused"], picks: picks.map { ($0.0, Array($0.1.prefix(2))) })
+        exacta.settle(winner: 3, prize: "Top", placings: [3, 5, 1, 2, 4, 6])
+        #expect(won(exacta, "a") == ["Top / Exacta 3-5"] && won(exacta, "b") == ["Top / Exacta 3-5"] && won(exacta, "e") == ["Top / Exacta 3-5"])
+        #expect(won(exacta, "c") == ["Small / Winner only 3"] && won(exacta, "d").isEmpty)
+        #expect(exacta.lastPlacings == [3, 5])
+
+        // A superfecta: all four, or it is a lesser level.
+        let superfecta = room(.superfecta, lesser: ["Small", "Middle", "Big"], picks: [("a", [3, 5, 1, 2]), ("b", [3, 5, 1, 6]), ("c", [2, 5, 1, 3])])
+        superfecta.settle(winner: 3, prize: "Top", placings: [3, 5, 1, 2, 4, 6])
+        #expect(won(superfecta, "a") == ["Top / Superfecta 3-5-1-2"] && won(superfecta, "b") == ["Big / First three 3-5-1"] && won(superfecta, "c").isEmpty)
+
+        // A single pick is as it always was: the winner, and nothing said about a call.
+        let single = room(.win, lesser: ["Small", "Middle", "Big"], picks: [("a", [3]), ("b", [5])])
+        single.settle(winner: 3, prize: "Top", placings: [3, 5, 1, 2, 4, 6])
+        #expect(won(single, "a") == ["Top / -"] && won(single, "b").isEmpty && single.lastPlacings == [3])
+        #expect(single.lastPayouts == [PickRoom.Payout(right: 1, name: "Winner", prize: "Top", phones: 1, coupons: 1)])
+
+        // What a pick has to be: each goat once, goats that are running, no more than four.
+        let open = PickRoom()
+        var rng = SystemRandomNumberGenerator()
+        open.open(with: Goat.lineup(settings: RaceSettings(), using: &rng))
+        #expect(open.pick(player: phone("a"), address: nil, numbers: [3, 3], round: open.round) == .badOrder)
+        #expect(open.pick(player: phone("a"), address: nil, numbers: [], round: open.round) == .badOrder)
+        #expect(open.pick(player: phone("a"), address: nil, numbers: [1, 2, 3, 4, 5], round: open.round) == .badOrder)
+        #expect(open.pick(player: phone("a"), address: nil, numbers: [1, 99], round: open.round) == .noSuchGoat)
+        #expect(open.picks.isEmpty && open.orders.isEmpty)
+        #expect(open.pick(player: phone("a"), address: nil, numbers: [2, 1], round: open.round) == nil)
+        #expect(open.picks[phone("a")] == 2 && open.orders[phone("a")] == [2, 1] && open.backers(of: 2) == 1 && open.backers(of: 1) == 0)
+
+        #expect(RaceSettings.tiers(.trifecta, prize: "Top", lesser: ["Small", "", "Unused"])
+                == [RaceSettings.PrizeTier(right: 3, name: "Trifecta", prize: "Top"), RaceSettings.PrizeTier(right: 1, name: "Winner only", prize: "Small")])
+        #expect(RaceSettings.tiers(.win, prize: "Top", lesser: ["Small", "Middle", "Big"]) == [RaceSettings.PrizeTier(right: 1, name: "Winner", prize: "Top")])
+        // A coupon saved by an older build has no call, and still reads.
+        let old = #"[{"code":"ABCDEF","player":"p","prize":"x","goatNumber":1,"goatName":"g","issuedAt":0}]"#
+        #expect(try JSONDecoder().decode([Coupon].self, from: Data(old.utf8)).first?.call == nil)
+    }
+
+    @Test func theBartenderSetsWhatGuestsPickAndThePhonesFollow() throws {
+        try make { store, room, guests, api in
+            store.settings.rules.signup = .off
+            let bartender = store.staffCode
+            func night(_ body: String) -> HTTPResponse { api.respond(to: request("PATCH", "/api/night", code: bartender, body: body), from: "s") }
+            func pick(_ player: String, _ body: String, from address: String) -> HTTPResponse {
+                api.respond(to: request("POST", "/api/pick", player: player, body: #"{"round":\#(room.round),\#(body)}"#), from: address)
+            }
+            let prizes = store.settings.prizeChoices
+            let small = try #require(prizes.last), top = store.settings.prizeHeadline
+
+            var view = try json(night(#"{"pickKind":"trifecta","lesserPrizes":["\#(small.uppercased())","",""]}"#))
+            #expect(view["pickKind"] as? String == "trifecta" && view["places"] as? Int == 3)
+            #expect(view["lesserPrizes"] as? [String] == [small, "", ""])   // kept as the saved prize is written
+            #expect(store.settings.pickKind == .trifecta && store.settings.lesserPrizes == [small, "", ""])
+            #expect((view["pickKinds"] as? [[String: Any]])?.compactMap { $0["id"] as? String } == ["win", "exacta", "trifecta", "superfecta"])
+            #expect(night(#"{"pickKind":"quinella"}"#).status == 400)
+            #expect(night(#"{"lesserPrizes":["A car","",""]}"#).status == 400)
+            #expect(night(#"{"lesserPrizes":[""]}"#).status == 400)
+            #expect(store.settings.pickKind == .trifecta && store.settings.lesserPrizes == [small, "", ""])
+
+            // The phone is told what to pick and what each level wins.
+            var game = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(game["picking"] as? String == "trifecta" && game["places"] as? Int == 3 && game["pickName"] as? String == "Trifecta")
+            let tiers = try #require(game["tiers"] as? [[String: Any]])
+            #expect(tiers.compactMap { $0["right"] as? Int } == [3, 1] && tiers.compactMap { $0["prize"] as? String } == [top, small])
+
+            // Three goats, in order, each once. One number (a page from before the change) is told what is wanted.
+            let one = pick(phone, #""number":3"#, from: "10.0.0.1")
+            #expect(one.status == 400 && String(decoding: one.body, as: UTF8.self).contains("choose 3 goats"))
+            #expect(pick(phone, #""numbers":[3,5]"#, from: "10.0.0.1").status == 400)
+            #expect(pick(phone, #""numbers":[3,5,5]"#, from: "10.0.0.1").status == 400)
+            #expect(room.picks.isEmpty)
+            game = try json(pick(phone, #""number":3,"numbers":[3,5,1]"#, from: "10.0.0.1"))
+            #expect(game["order"] as? [Int] == [3, 5, 1] && game["pick"] as? Int == 3)
+            #expect(pick(other, #""numbers":[3,2,1]"#, from: "10.0.0.2").status == 200)
+            // Changing it is the same again.
+            #expect(pick(phone, #""numbers":[3,5,2]"#, from: "10.0.0.1").status == 200 && room.orders[phone] == [3, 5, 2])
+            #expect(pick(phone, #""numbers":[3,5,1]"#, from: "10.0.0.1").status == 200)
+
+            // Staff still see the picks to win, goat by goat.
+            let staff = try json(api.respond(to: request("GET", "/api/race", code: bartender), from: "s"))
+            let onThree = (staff["goats"] as? [[String: Any]])?.first { $0["number"] as? Int == 3 }?["picks"] as? Int
+            #expect(onThree == 2)
+
+            // The race is run as a trifecta even if the setting changes after the off.
+            room.close(prize: top, kind: store.settings.picking, lesser: store.settings.lesserPrizes)
+            #expect(night(#"{"pickKind":"win"}"#).status == 200)
+            game = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(game["phase"] as? String == "racing" && game["places"] as? Int == 3 && game["order"] as? [Int] == [3, 5, 1])
+            room.settle(winner: 3, prize: top, placings: [3, 5, 1, 2, 4, 6])
+            game = try json(api.respond(to: request("GET", "/api/game", player: phone), from: "10.0.0.1"))
+            #expect(game["phase"] as? String == "finished" && game["placings"] as? [Int] == [3, 5, 1] && game["right"] as? Int == 3 && game["drawn"] as? Bool == true)
+            let mine = try #require((game["coupons"] as? [[String: Any]])?.first)
+            #expect(mine["prize"] as? String == top && mine["call"] as? String == "Trifecta 3-5-1")
+            game = try json(api.respond(to: request("GET", "/api/game", player: other), from: "10.0.0.2"))
+            #expect(game["right"] as? Int == 1 && game["drawn"] as? Bool == true)
+            #expect(((game["coupons"] as? [[String: Any]])?.first)?["call"] as? String == "Winner only 3")
+            let waiting = try json(api.respond(to: request("GET", "/api/coupons", code: bartender), from: "s"))
+            #expect((waiting["coupons"] as? [[String: Any]])?.compactMap { $0["call"] as? String }.sorted() == ["Trifecta 3-5-1", "Winner only 3"])
+
+            // A paper-ticket house picks one number whatever the setting says.
+            store.settings.pickKind = .superfecta
+            #expect(store.settings.picking == .superfecta)
+            store.settings.rules.entry = .tickets
+            #expect(store.settings.picking == .win)
+            // Old settings, saved before there were kinds of pick, are single picks.
+            let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RaceSettings())) as? [String: Any]
+            var older = try #require(saved)
+            older["pickKind"] = nil; older["lesserPrizes"] = nil
+            let read = try JSONDecoder().decode(RaceSettings.self, from: JSONSerialization.data(withJSONObject: older))
+            #expect(read.pickKind == .win && read.lesserPrizes == ["", "", ""])
+            #expect(PlayerWebPage.html.contains("numbers: numbers") && SettingsWebPage.html.contains("id=\"raceKind\""))
         }
     }
 
@@ -3082,6 +3324,64 @@ struct SeedCastTests {
         let fresh = "goat-tests-\(UUID().uuidString)"
         defer { UserDefaults(suiteName: fresh)?.removePersistentDomain(forName: fresh) }
         #expect(SettingsStore(defaults: UserDefaults(suiteName: fresh)!).settings.cast == GoatCharacter.seedCast)
+    }
+
+    @Test func theSeedNamesAreRacehorseNamesAndATVWithTheOldJokesGetsThemOnce() throws {
+        // Nothing the app seeds now is one of the retired jokes.
+        let seeded = GoatNames.team.flatMap { $0 } + GoatNames.wildcards + GoatNames.anywhere + GoatNames.classics
+        #expect(seeded.allSatisfy { !GoatNames.retiredNames.contains($0) })
+        #expect((GoatNames.taglines.values.flatMap { $0 } + GoatNames.anywhereTaglines).allSatisfy { !GoatNames.retiredTaglines.contains($0) })
+        #expect(seeded.allSatisfy { $0.count <= RaceSettings.maxNameLength })
+        #expect((GoatNames.taglines.values.flatMap { $0 } + GoatNames.anywhereTaglines).allSatisfy { $0.count <= RaceSettings.maxTaglineLength })
+        #expect(GoatNames.localOnly.isSubset(of: Set(GoatNames.wildcards)))
+        #expect(GoatNames.retiredNames.contains("Rookie Mis-Steak") && GoatNames.retiredNames.contains("Fixed Your Crap") && GoatNames.retiredNames.contains("Puke And Rally"))
+
+        // A TV as build 11 left it: the joke names, one name staff typed, a character of the venue's own.
+        let suite = "goat-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var old = RaceSettings()
+        old.edit("rookie") { $0.names = ["Blame The Rookie", "Rookie Lost The Keys", "Rookie From Payroll"]; $0.taglines = ["Lovable dumbass", "Our Dave"] }
+        old.edit("catlady") { $0.names = ["Herding Cats", "Fur Real", "Nine Lives"]; $0.taglines = ["Smells faintly of tuna"] }
+        old.cast.append(GoatCharacter(id: "mike", name: "Big Mike", names: ["Mike From Accounting"], taglines: ["Day drinker"]))
+        old.randoms.names = ["86 The Calamari", "Clam Cake Carl", "Hoof Hearted", "Our Own Goat"]
+        old.randoms.taglines = ["Still hungover", "Tips like crap"]
+        let rookieLines = old.character("rookie")?.lines
+        defaults.set(try JSONEncoder().encode(old), forKey: "raceSettings.v2")
+        defaults.set(2, forKey: "settings.seedVersion")
+
+        let store = SettingsStore(defaults: defaults)
+        let rookie = try #require(store.settings.character("rookie")), cats = try #require(store.settings.character("catlady"))
+        #expect(rookie.names == GoatNames.team[0] + ["Rookie From Payroll"])
+        #expect(rookie.taglines == (GoatNames.taglines["rookie"] ?? []) + ["Our Dave"])
+        #expect(rookie.lines == rookieLines && rookie.costume == .trafficCone)   // the character is who it was
+        #expect(cats.names == GoatNames.team[5] && cats.taglines == GoatNames.taglines["catlady"])
+        // The venue's own character had none of the old names, so it is as it was (its tagline was one of ours, and is renewed).
+        #expect(store.settings.character("mike")?.names == ["Mike From Accounting"] && store.settings.character("mike")?.taglines == [])
+        // The randoms had the Narragansett ones, so they get the local racehorses, and keep what staff typed.
+        #expect(store.settings.randoms.names == GoatNames.wildcards + ["Our Own Goat"])
+        #expect(store.settings.randoms.taglines == GoatNames.taglines["randoms"])
+        #expect(store.settings.cast.flatMap(\.names).allSatisfy { !GoatNames.retiredNames.contains($0) })
+
+        // Only once: staff who type an old name back in keep it.
+        store.settings.edit("rookie") { $0.names.append("Dammit Rookie") }
+        #expect(SettingsStore(defaults: defaults).settings.character("rookie")?.names.last == "Dammit Rookie")
+
+        // A venue that was never Narragansett gets the randoms for anywhere.
+        var elsewhere = RaceSettings.newVenue(named: "The Anchor")
+        elsewhere.randoms.names = ["Extra Napkins", "Goatzilla"]
+        #expect(GoatNames.refresh(&elsewhere) && elsewhere.randoms.names == GoatCharacter.genericRandoms.names)
+        var untouched = RaceSettings()
+        #expect(!GoatNames.refresh(&untouched) && untouched == RaceSettings())
+
+        // With the jokes on, a seed character's goat is called what it runs as; a venue's own character by name.
+        let seedGoat = Goat(number: 1, name: "Maiden Voyage", color: .red, character: GoatCharacter.seedCast[0])
+        #expect(RaceCommentary.who(seedGoat) == "Maiden Voyage")
+        #expect(RaceCommentary.fill("{who} won. Nobody is more confused than {who}.", seedGoat) == "Maiden Voyage won. Nobody is more confused than Maiden Voyage.")
+        var mike = GoatCharacter.seedCast[0]
+        mike.name = "Mike"
+        #expect(RaceCommentary.who(Goat(number: 1, name: "Maiden Voyage", color: .red, character: mike)) == "Mike")
+        #expect(RaceCommentary.who(Goat(number: 1, name: "Harbor Lights", color: .red, character: .seedRandoms)) == "Harbor Lights")
     }
 }
 

@@ -24,9 +24,7 @@ Runs on a TV mounted over the bar; manager hits "Start" on the Siri remote.
 ## Before the first real restaurant run
 
 **Product / ops**
-- [ ] Confirm goat names with Boon Street (current ones are placeholders:
-  Billy the Kid, Nanny McPhee, Hoof Hearted, Capra Maestro, Gruff Daddy,
-  Bleaty McBleatface, Kidd Rock, Sir Baa-rington).
+- [ ] Confirm goat names with Boon Street (the seed is now racehorse names; see "Seed names").
 - [ ] Confirm ticket-printing plan — who prints numbered slips, what stock,
   how many per shift? (App is Model A: anonymous paper slips.)
 - [ ] **Legal:** a purchase-gated chance-to-win is a sweepstakes in most US
@@ -649,3 +647,32 @@ one `Rigging.closeness` scores highest: the winner's margin at the wire as `Race
 it, how level it was late on, and how many others are within a furlong. With no goat chosen the
 winner is still uniform, because the score does not care which goat it is. The history note is
 "tight race", or the rig's own note with "; tight race" added.
+
+## Who can play, and what they pick
+
+`HouseRules.Entry` has a fourth way in, `.either`: sign up (free) or type the entry code. Sign-up
+is then always asked (`signupOnPhones`), and `/api/pick` lets a phone in if it has signed up or
+sends the code. The Next race card (`/api/night`: `entry`, `entryCode`, `newEntryCode`) lets a
+bartender switch the way in and make a new code.
+
+`RaceSettings.PickKind` (`win`, `exacta`, `trifecta`, `superfecta`) is a night setting
+(`pickKind`); `lesserPrizes` is what getting only the winner, the first two or the first three
+right wins. `PickRoom.orders` holds each phone's goats in order (`picks` is still the first, so
+"winner by the picks" and the pick counts are unchanged); `/api/pick` takes `numbers` and wants
+exactly as many as the kind asks. The kind and lesser prizes are fixed at the off
+(`PickRoom.close`). `settle(placings:)` pays each phone for as many as it has right counting from
+the winner: one coupon, for its best level, with `Coupon.call` ("Trifecta 3-5-1"). "Who gets the
+prize" (a draw) applies to each level separately.
+
+The order of finish is `RaceResult.placings()`: the winner, then the rest by how far they had got
+when the winner crossed, which is what the screen shows. It is not `finishOrder` (the dice go on
+rolling after the race ends on screen). `RaceView` uses the same function for its final order.
+Not built: a guest choosing their own kind of bet, boxed bets, the caller naming the exacta.
+
+## Seed names
+
+The seed names and taglines are racehorse names and form-guide notes (`GoatNames`), each
+character's pool leaning its way. The old joke names are in `GoatNames.retiredNames` /
+`retiredTaglines`; `GoatNames.refresh` swaps them out once on a TV that still has them
+(`settings.seedVersion` 3) and keeps anything staff typed. With jokes on, a seed character's goat
+is called by the name it runs under (`RaceCommentary.who`); a venue's own character by name.

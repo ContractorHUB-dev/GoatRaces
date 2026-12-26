@@ -57,6 +57,13 @@ enum PlayerWebPage {
   #suGo { width:100%; margin-top:14px; padding:14px; border:0; border-radius:12px; background:var(--accent); color:#fff; font-family:inherit; font-size:18px; font-weight:800; line-height:1.2; }
   #suGo[disabled] { opacity:.6; }
   button.link { display:block; width:100%; margin-top:10px; padding:8px; border:0; background:none; color:var(--dim); font:inherit; font-size:15px; text-decoration:underline; }
+  button.send { display:block; width:100%; margin:4px 0 0; padding:14px; border:0; border-radius:14px; background:var(--accent); color:#fff; font:inherit; font-weight:800; font-size:18px; }
+  .tiers { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:10px 14px; margin:0 0 14px; }
+  .tiers p { display:flex; justify-content:space-between; gap:12px; margin:6px 0; }
+  .tiers span { color:var(--gold); font-weight:700; text-align:right; }
+  .home p { display:flex; align-items:center; gap:12px; margin:10px 0; text-align:left; }
+  .home small { width:34px; color:var(--dim); font-weight:800; }
+  .home .num { width:40px; height:40px; font-size:20px; margin:0; flex:none; }
   .fine { text-align:center; color:var(--dim); font-size:13px; margin:12px 0 0; }
   .fine a, .fine button { color:var(--dim); font:inherit; background:none; border:0; padding:0; text-decoration:underline; }
   #net { background:#3a2020; color:#ffb3a6; text-align:center; padding:8px; font-size:14px; }
@@ -68,7 +75,7 @@ enum PlayerWebPage {
 <header><img id="logo" alt="" hidden><h1 id="event">Goat Races</h1><small id="venue"></small></header>
 <main>
   <div id="coupons"></div>
-  <div id="entry" hidden><label for="entryCode">Tonight's code, from your server</label><input id="entryCode" type="text" autocomplete="off" autocapitalize="characters" maxlength="8"></div>
+  <div id="entry" hidden><label for="entryCode" id="entryLabel">Tonight's code, from your server</label><input id="entryCode" type="text" autocomplete="off" autocapitalize="characters" maxlength="8"></div>
   <form id="signup" hidden novalidate>
     <h2 id="suTitle">Sign up to play</h2>
     <p class="note" id="suNote"></p>
@@ -142,15 +149,42 @@ enum PlayerWebPage {
     shown = text;
     render();
   }
-  function pick(number) {
+  // A race with more than one goat to pick: taps build the order here, and it is sent when it is whole.
+  var draft = [], draftFor = '';
+  function drafting() {
+    var key = state.round + '/' + state.places;
+    if (draftFor !== key) { draftFor = key; draft = (state.order || []).slice(0, state.places); }
+    return draft;
+  }
+  function saved() { return (state.order || []).length === state.places ? state.order : null; }
+  function ordinal(place) { return ['1st', '2nd', '3rd', '4th'][place] || (place + 1) + 'th'; }
+  // What stands between this phone and a pick: tonight's code, or signing up. Says so, and is true if something does.
+  function blocked() {
+    var code = $('entryCode').value.trim();
+    if (state.entry === 'code' && !code) {
+      problem = 'Type tonight\'s code first. Your server has it.'; shown = ''; take(state); $('entryCode').focus(); return true;
+    }
+    if (state.entry === 'either' && !state.signedUp && !code) {
+      problem = 'Sign up above to play free, or type a code from the bar, then pick.'; shown = ''; take(state); window.scrollTo(0, 0); return true;
+    }
+    return false;
+  }
+  function tap(number) {
+    if (busy || blocked()) { return; }
+    if (state.places <= 1) { pick([number]); return; }
+    var order = drafting(), at = order.indexOf(number);
+    if (at >= 0) { order.splice(at, 1); } else if (order.length < state.places) { order.push(number); } else { return; }
+    problem = '';
+    if (order.length === state.places) { pick(order.slice()); } else { shown = ''; take(state); }
+  }
+  function startOver() { drafting().length = 0; problem = ''; shown = ''; take(state); }
+
+  function pick(numbers) {
     if (busy) { return; }
     busy = true; problem = '';
-    if (state.entry === 'code' && !$('entryCode').value.trim()) {
-      busy = false; problem = 'Type tonight\'s code first. Your server has it.'; shown = ''; take(state); $('entryCode').focus(); return;
-    }
-    call('POST', '/api/pick', { round: state.round, number: number, code: $('entryCode').value }).then(function (result) {
+    call('POST', '/api/pick', { round: state.round, number: numbers[0], numbers: numbers, code: $('entryCode').value }).then(function (result) {
       busy = false;
-      if (result.ok) { take(result.data); } else { problem = result.data.error || 'That didn\'t take. Try again.'; refresh(); }
+      if (result.ok) { draftFor = ''; take(result.data); } else { problem = result.data.error || 'That didn\'t take. Try again.'; refresh(); }
     }).catch(function () { busy = false; $('net').hidden = false; });
   }
 
@@ -206,12 +240,18 @@ enum PlayerWebPage {
     var logo = '/logo.png?v=' + state.logoStamp + encodeURIComponent(state.venue);
     if ($('logo').getAttribute('src') !== logo) { $('logo').src = logo; }
     var signing = needsSignup();
-    $('entry').hidden = !(state.entry === 'code' && state.phase === 'open') || signing;
+    // Two ways in: the sign-up form, and under it a place for a code from the bar. The goats stay on the page.
+    var either = state.entry === 'either' && signing;
+    $('entry').hidden = !(state.phase === 'open' && (either || (state.entry === 'code' && !signing)));
+    $('entryLabel').textContent = either ? 'Or type a code from the bar to play without signing up' : 'Tonight\'s code, from your server';
+    if (either) { $('signup').after($('entry')); } else { $('signup').before($('entry')); }
     $('signup').hidden = !signing;
     if (signing) {
       var must = state.signup === 'required';
-      $('suTitle').textContent = must ? 'Sign up to play' : 'Want to hear from us?';
-      $('suNote').textContent = must
+      $('suTitle').textContent = either ? 'Sign up to play free' : must ? 'Sign up to play' : 'Want to hear from us?';
+      $('suNote').textContent = either
+        ? 'Give an email, a mobile number, or both, and tick the box under each one you give. Or use a code from the bar, below.'
+        : must
         ? state.venue + ' asks for a way to reach you before you pick. Give an email, a mobile number, or both, and tick the box under each one you give.'
         : 'Leave an email, a mobile number, or both, and tick the box under each one you give. Or skip it and pick your goat.';
       $('suEmailText').textContent = state.emailConsent || '';
@@ -234,7 +274,7 @@ enum PlayerWebPage {
         el('small', { textContent: coupon.redeemed ? 'Redeemed' : coupon.expired ? 'Ran out' : 'You won' }),
         el('b', { textContent: coupon.prize }),
         el('code', { textContent: coupon.code }),
-        el('p', { textContent: '#' + coupon.goatNumber + ' ' + coupon.goatName + ' · ' + when }),
+        el('p', { textContent: (coupon.call ? coupon.call + ' · ' : '') + '#' + coupon.goatNumber + ' ' + coupon.goatName + ' · ' + when }),
         spent ? null : el('img', { className: 'qr', src: '/coupon/' + encodeURIComponent(coupon.code) + '.png', alt: 'QR code for coupon ' + coupon.code }),
         spent ? null : el('p', { textContent: 'Show this screen to your bartender to scan. A screenshot won\'t work.' + (until ? ' Good until ' + until + '.' : '') })
       ]));
@@ -243,7 +283,16 @@ enum PlayerWebPage {
     var stage = $('stage'); stage.replaceChildren();
     stage.append(el('div', { className: 'prize' }, [el('small', { textContent: 'The prize' }), el('b', { textContent: state.prize })]));
     var mine = state.pick ? goatByNumber(state.pick) : null;
-    var drawNote = state.prizesPerRace === 1 ? 'If it wins, one phone on it is drawn for the prize.'
+    var many = state.places > 1;
+    var name = (state.pickName || 'pick').toLowerCase();
+    function calls(numbers) { return (numbers || []).join('-'); }
+    // Past a single pick there is a prize for each level: say them all, best first.
+    if (many && state.entry !== 'tickets') {
+      stage.append(el('div', { className: 'tiers' }, (state.tiers || []).map(function (tier) {
+        return el('p', {}, [el('b', { textContent: tier.right === state.places ? 'All ' + state.places + ' in order' : tier.name }), el('span', { textContent: tier.prize })]);
+      })));
+    }
+    var drawNote = many ? (state.prizesPerRace > 0 ? 'Get them right and you\'re in the draw for the prize.' : 'Get them right and the coupon shows up right here.') : state.prizesPerRace === 1 ? 'If it wins, one phone on it is drawn for the prize.'
       : state.prizesPerRace > 1 ? 'If it wins, ' + state.prizesPerRace + ' phones on it are drawn for the prize.'
       : 'If it wins, the coupon shows up right here.';
 
@@ -252,25 +301,40 @@ enum PlayerWebPage {
         el('h2', { textContent: 'Paper tickets here' }),
         el('p', { className: 'note', textContent: 'Ask your server for a goat ticket, then watch the TV.' })
       ]));
-    } else if (signing) {
+    } else if (signing && !(either && state.phase === 'open')) {
       if (state.phase !== 'open') {
         stage.append(el('p', { className: 'note', textContent: state.phase === 'racing'
           ? 'A race is on. Sign up now and pick in the next one.' : 'Sign up now and pick a goat for the next race.' }));
       }
     } else if (state.phase === 'open') {
       if (startsAt) { stage.append(el('p', { className: 'count', id: 'count' })); tick(); }
-      stage.append(el('h2', { textContent: mine ? 'You\'re on ' + label(mine) : (state.numbersHidden ? 'Pick a number' : 'Pick your goat') }));
-      stage.append(el('p', { className: 'note', textContent: state.numbersHidden
+      var order = many ? drafting() : [], kept = many ? saved() : null;
+      var whole = many && order.length === state.places;
+      // Whole but not what the TV holds: it was refused (the code, the sign-up), and says why below.
+      var unsent = whole && !(kept && calls(kept) === calls(order));
+      stage.append(el('h2', { textContent: many
+        ? (unsent ? 'Not in yet: ' + calls(order) : whole ? 'Your ' + name + ': ' + calls(order) : order.length ? 'Now pick ' + ordinal(order.length) : 'Pick ' + ordinal(0) + ', then ' + ordinal(1) + (state.places > 2 ? ' and so on' : ''))
+        : mine ? 'You\'re on ' + label(mine) : (state.numbersHidden ? 'Pick a number' : 'Pick your goat') }));
+      stage.append(el('p', { className: 'note', textContent: many
+        ? (unsent ? 'Your pick hasn\'t gone in. See below, then tap Send my pick.' + (kept ? ' Until then it is still ' + calls(kept) + '.' : '')
+           : whole ? 'That\'s ' + order.map(function (number, place) { return ordinal(place) + ' ' + label(goatByNumber(number) || { number: number }); }).join(', ') + '. Change it any time before the race starts.'
+           : 'This race is ' + name + ' picks: tap the ' + state.places + ' goats you think finish first, in order. ' + (state.numbersHidden ? 'Goats are dealt to the numbers when the race starts. ' : '') + drawNote
+             + (kept && order.length ? ' Your pick is still ' + calls(kept) + ' until you finish this one.' : ''))
+        : state.numbersHidden
         ? 'Goats are dealt to the numbers when the race starts. ' + drawNote
         : (mine ? 'Change your mind any time before the race starts.' : drawNote) }));
       if (problem) { stage.append(el('p', { className: 'warn', textContent: problem })); }
+      if (unsent) { stage.append(el('button', { className: 'send', textContent: 'Send my pick', onclick: function () { if (!busy && !blocked()) { pick(order.slice()); } } })); }
+      if (many && order.length) { stage.append(el('button', { className: 'link', textContent: 'Start over', onclick: startOver })); }
       stage.append(el('div', { className: 'grid' }, (state.goats || []).map(function (goat) {
-        var isMine = state.pick === goat.number;
-        return el('button', { className: isMine ? 'goat mine' : 'goat', onclick: function () { pick(goat.number); } }, [
+        var place = many ? order.indexOf(goat.number) : -1;
+        var isMine = many ? place >= 0 : state.pick === goat.number;
+        return el('button', { className: isMine ? 'goat mine' : 'goat', onclick: function () { tap(goat.number); } }, [
           badge(goat),
           goat.name ? el('b', { textContent: goat.name }) : el('b', { textContent: 'Number ' + goat.number }),
           goat.tagline ? el('i', { textContent: goat.tagline }) : null,
-          isMine ? el('span', { className: 'tag', textContent: 'YOUR GOAT' }) : goat.backers == null ? null : el('small', { textContent: goat.backers === 1 ? '1 pick' : goat.backers + ' picks' })
+          isMine ? el('span', { className: 'tag', textContent: many ? ordinal(place).toUpperCase() : 'YOUR GOAT' })
+            : many || goat.backers == null ? null : el('small', { textContent: goat.backers === 1 ? '1 pick' : goat.backers + ' picks' })
         ]);
       })));
     } else if (state.phase === 'idle') {
@@ -283,7 +347,24 @@ enum PlayerWebPage {
         el('h2', { textContent: 'They\'re off!' }),
         el('p', { className: 'note', textContent: 'Watch the TV.' }),
         mine ? badge(mine) : null,
-        el('p', { className: 'note', textContent: mine ? 'You\'re on ' + label(mine) + '.' : 'You didn\'t pick in time. Catch the next one.' })
+        el('p', { className: 'note', textContent: !mine ? 'You didn\'t pick in time. Catch the next one.'
+          : many ? 'Your ' + name + ': ' + calls(state.order) + '.' : 'You\'re on ' + label(mine) + '.' })
+      ]));
+    } else if (many) {
+      // The places that were picked, then how this phone did against them.
+      var home = (state.placings || [state.winner]).map(function (number) { return goatByNumber(number) || { number: number, name: '', color: '#666' }; });
+      var got = state.right || 0, all = got === state.places;
+      var level = (state.tiers || []).filter(function (tier) { return tier.right === got; })[0];
+      stage.append(el('div', { className: 'panel' }, [
+        el('h2', { textContent: all ? 'You hit the ' + name + '!' : 'The ' + name + ': ' + calls(state.placings) }),
+        el('div', { className: 'home' }, home.map(function (goat, place) {
+          return el('p', {}, [el('small', { textContent: ordinal(place) }), badge(goat), el('b', { textContent: label(goat) })]);
+        })),
+        el('p', { className: 'note', textContent: state.drawn ? 'Your coupon is at the top of this page.'
+          : !mine ? 'Pick for the next race when it opens.'
+          : got && level ? 'You had ' + (all ? 'it' : 'the ' + level.name.toLowerCase()) + ', and so did others: the prize was drawn. Not you this time.'
+          : got ? 'You had ' + calls(state.order) + ': ' + (got === 1 ? 'the winner' : 'the first ' + got) + ' right. No prize for that this race.'
+          : 'You had ' + calls(state.order) + '. Better luck next race.' })
       ]));
     } else {
       var winner = goatByNumber(state.winner) || { number: state.winner, name: '', color: '#666' };

@@ -142,6 +142,36 @@ whether the dice rolls are shown, **Tight race**, and **Fix this race for**, whi
 races and shows the one with the closest finish, so the winner gets there by a nose instead of
 by daylight. It does not change who wins: with nothing rigged, every goat is still as likely as
 any other. It stays on until you turn it off.
+
+**Who can play** sets how guests get into the race:
+
+| Setting | What a guest does |
+| --- | --- |
+| Free with sign-up | Scans, signs up, picks. (What "free" asks for follows the sign-up rule in the Back Office.) |
+| Code from the bar | Scans, types tonight's code, picks. Staff hand the code out, for example with a purchase. |
+| Free with sign-up, or a code from the bar | Either one: sign up and play free, or type the code and skip the sign-up. |
+| Paper tickets only | Phones are not used. |
+
+When a code is in use the card shows **Tonight's code to hand out**. **New** makes a fresh one
+and stops the old one working. Before you make a purchase the only way in, check your local
+rules on prize promotions: giving guests a free way to play as well is the usual safe set-up.
+
+**Guests pick** sets what a guest has to call:
+
+| Setting | A guest picks | To win the prize |
+| --- | --- | --- |
+| Single pick | One goat | It wins |
+| Exacta | First and second, in order | Both right |
+| Trifecta | First, second and third, in order | All three right |
+| Superfecta | The first four, in order | All four right |
+
+Past a single pick, extra rows appear for the lesser prizes: **Only the winner right**, **Only
+the first two right**, **Only the first three right**. Each is a prize from your list, or *No
+prize*. A phone wins one prize a race, for the best it did. The start screen lists the prizes,
+and the winner screen shows second, third and fourth and says how many phones hit each level.
+Second place and back are whoever is closest when the winner crosses the line. With six goats
+about one phone in 30 hits an exacta, one in 120 a trifecta and one in 360 a superfecta, so set
+the lesser prizes if you want winners most races.
 It also shows how many picks are in. You never need the Apple TV remote between races.
 
 **Winner by the picks** decides the race by how many phones picked each goat, counted at the
@@ -222,6 +252,8 @@ Everything below is on the staff page on your phone, and also in the TV's Back O
   - *Anyone who scans the code*: open to the room.
   - *Scan, then a code from their server*: guests type a code that staff give out, for example
     with a purchase. The code is shown in the Back Office; **Make a new code** changes it.
+  - *Sign up free, or a code from their server*: either way in. A guest with the code skips the
+    sign-up.
   - *Paper tickets only*: phones are not used. Staff hand out numbered tickets, and the winning
     number claims the prize at the bar.
 - **Who gets the prize**: everyone who picked the winner, or a set number of phones drawn from

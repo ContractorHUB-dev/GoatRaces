@@ -332,7 +332,7 @@ struct ElevenLabs {
 
     /// The same four phrases, said seven ways.
     static let takes: [Take] = {
-        let phrases = ["And they're off", "Cat Lady's Army is away with the lead", "Rookie is second on the outside", "and Boss Man is third"]
+        let phrases = ["And they're off", "Harbor Lights is away with the lead", "Maiden Voyage is second on the outside", "and Top Brass is third"]
         let marks = phrases.joined(separator: "! ") + "!"
         let stops = phrases.joined(separator: ". ") + "."
         let run = phrases.joined(separator: ", ") + "."

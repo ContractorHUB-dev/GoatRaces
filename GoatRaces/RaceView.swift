@@ -115,7 +115,8 @@ struct RaceView: View {
                 Text("\(result.config.furlongs)-Furlong Dash")
                     .font(.system(size: 37, weight: .black, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
-                Text("First past the post wins a \(Theme.prizeHeadline)")
+                Text(PickRoom.shared.kind == .win ? "First past the post wins a \(Theme.prizeHeadline)"
+                     : "The \(PickRoom.shared.kind.name.lowercased()) wins a \(Theme.prizeHeadline)")
                     .font(.system(size: 19, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary.opacity(0.9))
             }
@@ -337,7 +338,7 @@ struct RaceView: View {
             if Task.isCancelled { return }
             let now = scene.snapshot()
             finished = now.finished
-            let newOrder = finished ? finishingOrder(now.distances) : reorder(order, by: now.distances)
+            let newOrder = finished ? result.placings() : reorder(order, by: now.distances)
             let front = now.distances[newOrder[0]]
             withAnimation(.spring(duration: 0.4)) {
                 if now.elapsed > 1.4 { countdown = nil }
@@ -405,12 +406,6 @@ struct RaceView: View {
             }
         }
         return order
-    }
-
-    /// At the line the winner is whoever the dice say; the rest by distance run.
-    private func finishingOrder(_ distances: [Double]) -> [Int] {
-        let rest = distances.indices.filter { $0 != result.winnerIndex }.sorted { distances[$0] > distances[$1] }
-        return [result.winnerIndex] + rest
     }
 }
 

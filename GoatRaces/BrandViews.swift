@@ -90,7 +90,9 @@ struct BrandButtonStyle: ButtonStyle {
                 .foregroundStyle(isFocused ? Color.black : Theme.textPrimary)
                 .padding(.horizontal, compact ? 34 : 64)
                 .padding(.vertical, compact ? 14 : 24)
-                .background(isFocused ? Color.white : Color.white.opacity(0.08))
+                // Its own size only: a colour as a background otherwise runs on into the screen's
+                // margin when the button sits at the edge of it.
+                .background(isFocused ? Color.white : Color.white.opacity(0.08), ignoresSafeAreaEdges: [])
                 .overlay(
                     Rectangle()
                         .strokeBorder(isFocused ? Color.black : Theme.textPrimary.opacity(0.55), lineWidth: compact ? 4 : 6)
