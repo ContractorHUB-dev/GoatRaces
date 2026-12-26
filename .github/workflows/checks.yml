@@ -1,0 +1,74 @@
+# Runs on every pull request, and on main after a merge. Both jobs must be green before a pull
+# request can be merged (see "Guardrails" in AGENTS.md).
+#
+#   quick  the checks that need no Mac: Tools/check.mjs (web pages, JSON, secrets, the relay)
+#   app    builds the app and runs the whole test suite on a tvOS simulator
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    name: quick
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the checker compares with main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node Tools/check.mjs
+
+  app:
+    name: app
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Use the newest Xcode on the runner
+        run: |
+          XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          echo "Using $XCODE"
+      - name: Find an Apple TV simulator
+        run: |
+          pick() { xcrun simctl list devices available | grep "Apple TV" | grep -oE "[0-9A-F]{8}-[0-9A-F-]{27}" | head -1; }
+          ID=$(pick)
+          if [ -z "$ID" ]; then
+            echo "No tvOS simulator on this runner; downloading the platform."
+            xcodebuild -downloadPlatform tvOS
+            ID=$(pick)
+          fi
+          [ -n "$ID" ] || { echo "Still no Apple TV simulator."; exit 1; }
+          echo "SIMULATOR=$ID" >> "$GITHUB_ENV"
+      - name: Build the app and run the tests
+        run: |
+          set -o pipefail
+          xcodebuild -project GoatRaces.xcodeproj -scheme GoatRaces \
+            -destination "platform=tvOS Simulator,id=$SIMULATOR" \
+            -only-testing:GoatRacesTests \
+            CODE_SIGNING_ALLOWED=NO \
+            test | tee build.log | grep -E "error:|warning: unre|Test (Suite|Case).*(failed)|✘|\*\* TEST" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" build.log
+      - name: Keep the log when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
