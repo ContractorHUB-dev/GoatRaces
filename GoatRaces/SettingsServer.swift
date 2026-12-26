@@ -11,6 +11,7 @@ import UIKit
 //   GET   /               the page the Ready screen's QR code opens: pick a goat, collect a coupon
 //   GET   /api/game       the race as that phone should see it (send the phone's id as `X-Player`)
 //   POST  /api/pick       { "round": 12, "number": 3 }
+//   POST  /api/coupon/redeem   { "code": "K7WQ2M" } a winner using up their own coupon, on their own phone
 //
 // For staff (every call needs a six-digit code shown on the TV, as an `X-Access-Code` header).
 // There are two codes. The admin code opens everything below. The bartender code opens only the
@@ -197,6 +198,9 @@ final class SettingsAPI {
         case "/api/pick":
             guard request.method == "POST" else { return .error(405, "Use POST.") }
             return pick(request, from: client, now: now)
+        case "/api/coupon/redeem":
+            guard request.method == "POST" else { return .error(405, "Use POST.") }
+            return redeemOwn(request, now: now)
         case "/api/signup":
             guard request.method == "POST" else { return .error(405, "Use POST.") }
             return signUp(request, from: client, now: now)
@@ -665,6 +669,20 @@ final class SettingsAPI {
                           latest: latest.map { Row(id: $0.id, name: $0.name, email: $0.email, phone: $0.phone, signedUpAt: $0.signedUpAt.timeIntervalSince1970) }))
     }
 
+    /// A winner tapping "Redeem now" on their own phone, with the bartender watching. It takes
+    /// both the coupon's code and the id of the phone it was won on, so no other phone can do it.
+    private func redeemOwn(_ request: HTTPRequest, now: Date) -> HTTPResponse {
+        struct Body: Decodable { let code: String }
+        guard let player = request.headers["x-player"], PickRoom.isValid(player: player) else { return .error(400, "Reload the page and try again.") }
+        guard let body = try? JSONDecoder().decode(Body.self, from: request.body) else { return .error(400, "Send the coupon code.") }
+        switch room.redeem(code: body.code, player: player, now: now) {
+        case .redeemed: return game(for: player, now: now)
+        case .alreadyRedeemed: return .error(409, "That coupon has already been redeemed.")
+        case .expired: return .error(410, "That coupon has run out.")
+        case .unknown: return .error(404, "That coupon isn't on this phone.")
+        }
+    }
+
     private func redeem(_ request: HTTPRequest, now: Date) -> HTTPResponse {
         struct Body: Decodable { let code: String }
         guard let body = try? JSONDecoder().decode(Body.self, from: request.body) else { return .error(400, "Send the coupon code.") }
@@ -730,6 +748,8 @@ final class SettingsAPI {
     private struct PlayerCoupon: Encodable {
         let code: String, prize: String, goatNumber: Int, goatName: String, issuedAt: Double, redeemed: Bool
         let expired: Bool, expiresAt: Double?
+        /// When it was used, so the phone can show the bartender it happened just now.
+        let redeemedAt: Double?
         /// What won it when it took more than the winner: "Trifecta 3-5-1".
         let call: String?
 
@@ -741,6 +761,7 @@ final class SettingsAPI {
             goatName = coupon.goatName
             issuedAt = coupon.issuedAt.timeIntervalSince1970
             redeemed = coupon.redeemedAt != nil
+            redeemedAt = coupon.redeemedAt?.timeIntervalSince1970
             expired = coupon.isExpired(at: now)
             expiresAt = coupon.expiresAt?.timeIntervalSince1970
         }

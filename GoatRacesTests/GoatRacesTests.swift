@@ -861,6 +861,88 @@ struct GameAPITests {
         }
     }
 
+    @Test func aWinnerCanUseUpTheirOwnCouponOnTheirOwnPhoneAndNobodyElses() throws {
+        try make { store, room, api in
+            store.settings.onePickPerAddress = false
+            let round = room.round
+            for player in [phone, other] {
+                #expect(api.respond(to: request("POST", "/api/pick", player: player, body: "{\"round\":\(round),\"number\":4}"), from: "10.0.0.1").status == 200)
+            }
+            room.close()
+            room.settle(winner: 4, prize: store.settings.prizeHeadline)
+            func coupon(of player: String) throws -> [String: Any] {
+                let state = try json(api.respond(to: request("GET", "/api/game", player: player), from: "10.0.0.1"))
+                return try #require((state["coupons"] as? [[String: Any]])?.first)
+            }
+            let mine = try #require(try coupon(of: phone)["code"] as? String)
+            let theirs = try #require(try coupon(of: other)["code"] as? String)
+            #expect(mine != theirs)
+            #expect(try coupon(of: phone)["redeemedAt"] == nil)
+            func redeem(_ code: String, as player: String?) -> HTTPResponse {
+                api.respond(to: request("POST", "/api/coupon/redeem", player: player, body: "{\"code\":\"\(code)\"}"), from: "10.0.0.1")
+            }
+
+            // Without the phone it was won on, nothing is used up: no id, another phone's coupon,
+            // a code nobody has. Someone else's code is answered like one that doesn't exist.
+            #expect(redeem(mine, as: nil).status == 400)
+            #expect(redeem(mine, as: other).status == 404)
+            #expect(redeem("ZZZZZZ", as: phone).status == 404)
+            #expect(api.respond(to: request("POST", "/api/coupon/redeem", player: phone, body: "nonsense"), from: "10.0.0.1").status == 400)
+            #expect(api.respond(to: request("GET", "/api/coupon/redeem", player: phone), from: "10.0.0.1").status == 405)
+            #expect(room.unredeemed.count == 2)
+
+            // On its own phone it is used up, and the answer is the page's new state: redeemed, and when.
+            let used = redeem(mine, as: phone)
+            #expect(used.status == 200)
+            let after = try #require((try json(used)["coupons"] as? [[String: Any]])?.first)
+            #expect(after["redeemed"] as? Bool == true)
+            #expect(after["redeemedAt"] as? Double != nil)
+            // Once: not again from the phone, and not again by staff.
+            #expect(redeem(mine, as: phone).status == 409)
+            #expect(api.respond(to: request("POST", "/api/coupons/redeem", code: store.accessCode, body: "{\"code\":\"\(mine)\"}"), from: "staff").status == 409)
+            // Staff's list drops it and keeps the other phone's, which staff can still scan.
+            let list = String(decoding: api.respond(to: request("GET", "/api/coupons", code: store.accessCode), from: "staff").body, as: UTF8.self)
+            #expect(!list.contains(mine) && list.contains(theirs))
+            #expect(api.respond(to: request("POST", "/api/coupons/redeem", code: store.accessCode, body: "{\"code\":\"\(theirs)\"}"), from: "staff").status == 200)
+            // And one that staff scanned can't then be used on the phone.
+            #expect(redeem(theirs, as: other).status == 409)
+
+            // A coupon that has run out says so.
+            let late = PickRoom()
+            var rng = SystemRandomNumberGenerator()
+            late.open(with: Goat.lineup(settings: store.settings, using: &rng))
+            #expect(late.pick(player: phone, address: nil, numbers: [2], round: late.round) == nil)
+            late.close()
+            late.settle(winner: 2, prize: "Free Nachos")
+            let old = try #require(late.coupons.first)
+            if let expires = old.expiresAt {
+                guard case .expired = late.redeem(code: old.code, player: phone, now: expires.addingTimeInterval(60)) else {
+                    Issue.record("a coupon that has run out must not redeem on the phone")
+                    return
+                }
+            }
+            guard case .unknown = late.redeem(code: old.code, player: other) else {
+                Issue.record("another phone must not redeem it")
+                return
+            }
+            guard case .redeemed = late.redeem(code: " \(old.code.lowercased()) ", player: phone) else {
+                Issue.record("its own phone should redeem it")
+                return
+            }
+        }
+    }
+
+    // The page itself: the button, the warning beside it, and the box that asks before anything is used up.
+    @Test func theGuestPageAsksBeforeRedeemingAndSaysWhatIsLost() {
+        let page = PlayerWebPage.html
+        #expect(page.contains("Redeem now"))
+        #expect(page.contains("Once it\\'s redeemed, the coupon is gone."))
+        #expect(page.contains("Redeem this coupon now?"))
+        #expect(page.contains("It can't be undone"))
+        #expect(page.contains("Not yet, keep my coupon"))
+        #expect(page.contains("/api/coupon/redeem"))
+    }
+
     @Test func withARigOnPhonesPickNumbersNotGoatsUntilTheOff() throws {
         try make { store, room, api in
             store.change("rookie") { $0.odds = .cantWin }

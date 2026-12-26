@@ -214,6 +214,20 @@ A change you make during a race (prize, rules, names) takes effect from the **ne
    **Redeem**, then tap again.
 4. Either way the guest's phone changes to **Redeemed**.
 
+**Or the guest redeems it themselves, while you watch.** Every live coupon has a **Redeem now**
+button on the guest's own phone, with a warning beside it not to tap it until the bartender
+asks. Use it when you have no phone to hand:
+
+1. Ask the guest to tap **Redeem now** in front of you.
+2. Their phone asks **Redeem this coupon now?** and warns that it can't be undone. They tap
+   **Redeem now** again (the button wakes up after a second).
+3. Watch the coupon turn grey and say **Redeemed** with the time. That is your proof: hand over
+   the prize. It also drops off your **Coupons to redeem** list.
+
+Only accept it if you saw it change, or if the time shown is right now. A coupon that already
+says **Redeemed** has been used, whoever tapped it, and there is no undo: a guest who taps it at
+their table has spent it.
+
 You can also point your phone's ordinary Camera app at the guest's code and tap the link it
 offers: the staff page opens on that coupon with a **Redeem** button. (A guest who scans a
 coupon just gets the staff sign-in page, which wants your code.)
@@ -377,6 +391,7 @@ Handle the list with care:
 | "Too many wrong codes. Wait a minute." | Wait a minute and type the code carefully. |
 | A guest can't pick: "Sign up first" | They skipped or cleared the form. They reload the page and sign up. |
 | Two friends on one phone plan can't both pick | **One pick per phone** goes by network address. Turn it off under **Picking goats** if it gets in the way. |
+| A guest tapped **Redeem now** by mistake | The coupon is used and cannot be brought back; the page warns twice before it happens. Whether to honour it anyway is the manager's call: the phone shows the time it was redeemed. |
 | A winner has no coupon | They must have picked before the race started, on the goat that won. Their page has to be open; ask them to reload it. |
 | Screen saver comes on | Set Screen Saver and Sleep to **Never** (section 2). |
 | The app won't open and says the beta has expired | The 90 days are up. Install the newer build from TestFlight, or ask for one. |

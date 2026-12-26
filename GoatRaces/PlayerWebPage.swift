@@ -46,6 +46,17 @@ enum PlayerWebPage {
   .coupon code { display:block; font:900 38px/1.1 ui-monospace, Menlo, monospace; letter-spacing:.14em; margin:10px 0 4px; }
   .coupon p { margin:4px 0 0; font-size:14px; color:#5b5140; }
   .coupon img.qr { display:block; width:230px; height:230px; margin:12px auto 8px; padding:12px; background:#fff; border-radius:12px; image-rendering:pixelated; }
+  .coupon button.redeem { display:block; width:100%; margin:14px 0 0; padding:13px; border:0; border-radius:12px; background:#1b1710; color:#fff7e2; font:inherit; font-weight:800; font-size:18px; }
+  .coupon p.careful { margin:8px 0 0; color:#a3271a; font-weight:700; }
+  #redeem { position:fixed; top:0; right:0; bottom:0; left:0; z-index:10; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(0,0,0,.78); }
+  #redeem .box { width:100%; max-width:420px; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:22px 18px; text-align:center; }
+  #redeem b { display:block; margin:8px 0 12px; font-size:24px; line-height:1.15; color:var(--gold); text-transform:uppercase; }
+  #redeem p { margin:0 0 14px; font-size:16px; }
+  #redeem p.lose { color:#ff9c8a; font-weight:700; }
+  #redeem button { display:block; width:100%; padding:14px; border-radius:12px; font:inherit; font-weight:800; font-size:18px; }
+  #rdNo { border:0; background:var(--accent); color:#fff; }
+  #rdYes { margin-top:12px; border:2px solid #ff9c8a; background:none; color:#ff9c8a; }
+  #rdYes[disabled] { opacity:.45; }
   .coupon.used { background:#2a2a30; color:var(--dim); border-color:var(--line); }
   .coupon.used small, .coupon.used p { color:var(--dim); }
   .coupon.used code { text-decoration:line-through; font-size:24px; }
@@ -95,6 +106,15 @@ enum PlayerWebPage {
   <div id="stage"><p class="note">Rounding up the goats…</p></div>
   <p class="fine" id="mine" hidden><span id="mineText"></span> <button id="forget" type="button">Remove my details</button></p>
 </main>
+<div id="redeem" role="dialog" aria-modal="true" aria-labelledby="rdTitle" hidden><div class="box">
+  <h2 id="rdTitle">Redeem this coupon now?</h2>
+  <b id="rdPrize"></b>
+  <p>Only do this at the bar, with your bartender watching.</p>
+  <p class="lose">Once it's redeemed the coupon is used up. It can't be undone, and it can't be redeemed again.</p>
+  <p class="warn" id="rdError" hidden></p>
+  <button id="rdNo" type="button">Not yet, keep my coupon</button>
+  <button id="rdYes" type="button">Redeem now</button>
+</div></div>
 
 <script>
 (function () {
@@ -225,6 +245,34 @@ enum PlayerWebPage {
     call('POST', '/api/signup/forget').then(function (result) { if (result.ok) { take(result.data); } });
   };
 
+  // Redeeming on this phone: the winner does it at the bar, with the bartender watching. The
+  // box that asks "are you sure" sits outside the part of the page that is redrawn.
+  var redeeming = '', armed = 0;
+  function askRedeem(coupon) {
+    redeeming = coupon.code;
+    $('rdPrize').textContent = coupon.prize;
+    $('rdError').hidden = true;
+    // A double tap on the coupon's button must not land on this one.
+    $('rdYes').disabled = true;
+    clearTimeout(armed); armed = setTimeout(function () { $('rdYes').disabled = false; }, 1200);
+    $('redeem').hidden = false;
+  }
+  function closeRedeem() { redeeming = ''; clearTimeout(armed); $('redeem').hidden = true; }
+  $('rdNo').onclick = closeRedeem;
+  $('rdYes').onclick = function () {
+    if (busy || !redeeming) { return; }
+    busy = true; $('rdYes').disabled = true; $('rdError').hidden = true;
+    call('POST', '/api/coupon/redeem', { code: redeeming }).then(function (result) {
+      busy = false; $('rdYes').disabled = false;
+      if (result.ok) { closeRedeem(); take(result.data); window.scrollTo(0, 0); return; }
+      $('rdError').textContent = result.data.error || 'That didn\'t take. Try again.'; $('rdError').hidden = false;
+      refresh();
+    }).catch(function () {
+      busy = false; $('rdYes').disabled = false;
+      $('rdError').textContent = 'Can\'t reach the race. Check your connection and try again.'; $('rdError').hidden = false;
+    });
+  };
+
   function badge(goat, big) {
     return el('div', { className: 'num', style: 'background:' + goat.color, textContent: String(goat.number) });
   }
@@ -267,18 +315,23 @@ enum PlayerWebPage {
     $('mine').hidden = !(state.signup !== 'off' && state.signedUp);
     $('mineText').textContent = state.signedUpAs ? 'Signed up as ' + state.signedUpAs + '.' : 'You\'re signed up.';
 
+    // The coupon being asked about was scanned at the bar, or ran out, in the meantime.
+    if (redeeming && !(state.coupons || []).some(function (coupon) { return coupon.code === redeeming && !coupon.redeemed && !coupon.expired; })) { closeRedeem(); }
     var coupons = $('coupons'); coupons.replaceChildren();
     (state.coupons || []).forEach(function (coupon) {
       var when = new Date(coupon.issuedAt * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       var spent = coupon.redeemed || coupon.expired;
+      var usedAt = coupon.redeemedAt ? new Date(coupon.redeemedAt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
       var until = coupon.expiresAt ? new Date(coupon.expiresAt * 1000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
       coupons.append(el('div', { className: spent ? 'coupon used' : 'coupon' }, [
-        el('small', { textContent: coupon.redeemed ? 'Redeemed' : coupon.expired ? 'Ran out' : 'You won' }),
+        el('small', { textContent: coupon.redeemed ? 'Redeemed' + (usedAt ? ' ' + usedAt : '') : coupon.expired ? 'Ran out' : 'You won' }),
         el('b', { textContent: coupon.prize }),
         el('code', { textContent: coupon.code }),
         el('p', { textContent: (coupon.call ? coupon.call + ' · ' : '') + '#' + coupon.goatNumber + ' ' + coupon.goatName + ' · ' + when }),
         spent ? null : el('img', { className: 'qr', src: '/coupon/' + encodeURIComponent(coupon.code) + '.png', alt: 'QR code for coupon ' + coupon.code }),
-        spent ? null : el('p', { textContent: 'Show this screen to your bartender to scan. A screenshot won\'t work.' + (until ? ' Good until ' + until + '.' : '') })
+        spent ? null : el('p', { textContent: 'Show this screen to your bartender to scan. A screenshot won\'t work.' + (until ? ' Good until ' + until + '.' : '') }),
+        spent ? null : el('button', { className: 'redeem', type: 'button', textContent: 'Redeem now', onclick: function () { askRedeem(coupon); } }),
+        spent ? null : el('p', { className: 'careful', textContent: 'Don\'t tap Redeem now until your bartender asks you to. Once it\'s redeemed, the coupon is gone.' })
       ]));
     });
 

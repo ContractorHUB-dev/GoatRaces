@@ -688,7 +688,8 @@ local request, and goes back up. The relay decides nothing and stores nothing bu
 (SHA-256) of the key of the Apple TV that owns each hostname.
 
 - **One hostname is one venue.** The pages use absolute paths, so a venue is a hostname, not a
-  path. On workers.dev that is the Worker's one address; more venues are more custom domains.
+  path. On workers.dev that is the Worker's one address; more venues are more hostnames, each a
+  custom hostname on the `contractorhub.app` zone that the venue points a CNAME at (`relay/README.md`).
 - **Pairing.** The Apple TV makes a random key once (`RelayKey`, keychain). The first key to
   reach a hostname owns it; any other is refused (403). `CLAIM_GENERATION` in `wrangler.jsonc`
   releases every hostname when raised, for a replaced Apple TV.
@@ -719,3 +720,27 @@ local request, and goes back up. The relay decides nothing and stores nothing bu
 
 Not done: setting the address from the staff web page (it is typed on the TV), a live camera
 scanner for coupons now that the page can be HTTPS, and per-venue provisioning.
+
+## Redeeming on the guest's own phone
+
+A bartender does not always have a phone free to scan with. So each live coupon on the guest's
+page now carries a **Redeem now** button, for the winner to tap at the bar with the bartender
+watching.
+
+- **Two steps, and a warning at each.** Beside the button: "Don't tap Redeem now until your
+  bartender asks you to. Once it's redeemed, the coupon is gone." Tapping it opens a box over the
+  page (`#redeem`, outside the part that is redrawn every two seconds): the prize, "Only do this
+  at the bar, with your bartender watching", that it can't be undone, and two buttons. The safe
+  one ("Not yet, keep my coupon") is the filled one; "Redeem now" is outlined and is disabled for
+  the first 1.2 seconds, so a double tap on the coupon cannot land on it.
+- **Only its own phone.** `POST /api/coupon/redeem` takes the coupon's code and the phone's id
+  (`X-Player`); `PickRoom.redeem(code:player:)` treats another phone's code as one that does not
+  exist (404). No staff code is involved, so it works the same through the public address.
+- **What the bartender sees.** The coupon turns grey and says "Redeemed" with the time
+  (`redeemedAt` in the phone's view), and it leaves the staff list. The time is there so that a
+  coupon redeemed an hour ago cannot pass for one redeemed just now.
+- **No undo, on purpose.** An undo on the guest's phone would let a coupon be shown as redeemed
+  and then taken back. A mistaken tap is the manager's call.
+- If the box is open when staff scan the coupon, or it runs out, the box closes by itself.
+
+Not built: a house rule to switch the button off for venues that only want staff to redeem.

@@ -324,6 +324,14 @@ final class PickRoom {
         return .redeemed(coupons[index])
     }
 
+    /// The winner redeeming it on their own phone, at the bar: only a coupon that is on that phone.
+    /// Anyone else's code is answered like one that doesn't exist.
+    func redeem(code: String, player: String, now: Date = Date()) -> Redemption {
+        let wanted = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard coupons.contains(where: { $0.code == wanted && $0.player == player }) else { return .unknown }
+        return redeem(code: wanted, now: now)
+    }
+
     // MARK: Private
 
     /// What coupon codes are made of: nothing that is hard to tell apart across a bar (no 0/O, 1/I/L).
