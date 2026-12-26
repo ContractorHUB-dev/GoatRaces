@@ -425,7 +425,10 @@ enum VenueLogo {
             if words.isEmpty { words = ["GOATS"] }
             // No more than four rows: join the shortest neighbours until it fits.
             while words.count > 4 {
-                let at = (0..<(words.count - 1)).min { words[$0].count + words[$0 + 1].count < words[$1].count + words[$1 + 1].count } ?? 0
+                // In steps, with the types said: older compilers give up on this as one expression.
+                let lengths: [Int] = words.map { $0.count }
+                let pairs: [Int] = (0..<(words.count - 1)).map { lengths[$0] + lengths[$0 + 1] }
+                let at: Int = pairs.indices.min { pairs[$0] < pairs[$1] } ?? 0
                 words[at] += " " + words.remove(at: at + 1)
             }
             let inner = rect.insetBy(dx: 62, dy: 58)
